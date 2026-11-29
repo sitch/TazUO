@@ -7,6 +7,7 @@ using ClassicUO.Game.Managers;
 using ClassicUO.Game.UI.Controls;
 using ClassicUO.Game.UI.Gumps;
 using ClassicUO.Input;
+using ClassicUO.Utility.Debounce;
 using FontStashSharp.RichText;
 
 namespace ClassicUO.LegionScripting.ApiClasses;
@@ -230,6 +231,24 @@ public class ApiUiGump(LegionAPI api)
     /// <returns>A LegionTexture control</returns>
     public ApiUiLegionTexture LegionTextureControl(string textureName, int width = 0, int height = 0) =>
         OnMain(() => new ApiUiLegionTexture(new LegionTexturePic(textureName, width, height)));
+
+    /// <summary>
+    /// Create an image control that downloads and displays an image from a URL.
+    /// The download happens in the background; the control draws nothing until the image is ready and keeps
+    /// its configured size in the meantime. Images are cached per URL.
+    /// Example:
+    /// ```py
+    /// img = API.Gumps.CreateGumpExternalImage("https://example.com/picture.png", 200, 200)
+    /// img.SetPos(10, 10)
+    /// g.Add(img)
+    /// ```
+    /// </summary>
+    /// <param name="url">Absolute URL of the image to download, or an inline data URI (<c>data:image/png;base64,...</c>)</param>
+    /// <param name="width">Display width in pixels</param>
+    /// <param name="height">Display height in pixels</param>
+    /// <returns>An external URL image control</returns>
+    public ApiUiExternalUrlImage CreateGumpExternalImage(string url, int width = 100, int height = 100) =>
+        OnMain(() => new ApiUiExternalUrlImage(new ExternalUrlImage(url, width, height)));
 
     /// <summary>
     /// Create a button for gumps.
@@ -577,6 +596,52 @@ public class ApiUiGump(LegionAPI api)
     }
 
     /// <summary>
+    /// Add an onDoubleClick callback to a control.
+    /// Example:
+    /// ```py
+    /// def myfunc:
+    ///   API.SysMsg("Something double clicked!")
+    /// bg = API.Gumps.CreateGumpColorBox(0.7, "#D4202020")
+    /// API.Gumps.AddControlOnDoubleClick(bg, myfunc)
+    /// while True:
+    ///   API.ProcessCallbacks()
+    /// ```
+    /// </summary>
+    /// <param name="control">The control listening for double clicks</param>
+    /// <param name="onDoubleClick">The callback function</param>
+    /// <param name="leftOnly">Only accept left mouse double clicks?</param>
+    /// <returns>Returns the control so methods can be chained.</returns>
+    public object AddControlOnDoubleClick(object control, object onDoubleClick, bool leftOnly = true)
+    {
+        if (control == null || onDoubleClick == null || !api.CallbackChannel.CanInvoke(onDoubleClick))
+            return control;
+
+        return OnMain(() => {
+            Control wControl = null;
+
+            if(control is Control)
+                wControl = (Control)control;
+            else if (control is ApiUiBaseControl pbc && pbc.Control != null)
+                wControl = pbc.Control;
+
+            if (wControl == null)
+                return control;
+
+            wControl.AcceptMouseInput = true;
+
+            wControl.MouseDoubleClick += (_, e) =>
+            {
+                if (leftOnly && e.Button != MouseButtonType.Left)
+                    return;
+
+                api?.ScheduleCallback(onDoubleClick);
+            };
+
+            return control;
+        });
+    }
+
+    /// <summary>
     /// Add onDispose(Closed) callback to a control.
     /// Example:
     /// ```py
@@ -603,6 +668,39 @@ public class ApiUiGump(LegionAPI api)
         return OnMain(() => {
             control.Control.Disposed += (_, _) => api?.ScheduleCallback(onDispose);
             return control;
+        });
+    }
+
+    /// <summary>
+    /// Add an onMoved callback to a gump. The callback fires after the gump has been dragged to a new position.
+    /// Example:
+    /// ```py
+    /// def onMoved():
+    ///     API.SysMsg(f"Gump moved to {gump.GetX()}, {gump.GetY()}")
+    ///
+    /// gump = API.Gumps.CreateGump()
+    /// gump.SetRect(100, 100, 200, 200)
+    ///
+    /// API.Gumps.AddGumpOnMoved(gump, onMoved)
+    /// API.Gumps.AddGump(gump)
+    ///
+    /// while True:
+    ///   API.ProcessCallbacks()
+    /// ```
+    /// </summary>
+    /// <param name="gump">The gump listening for movement</param>
+    /// <param name="onMoved">The callback function</param>
+    /// <returns>Returns the gump so methods can be chained.</returns>
+    public ApiUiBaseControl AddGumpOnMoved(ApiUiBaseControl gump, object onMoved)
+    {
+        if (gump == null || onMoved == null || gump.Control == null || !api.CallbackChannel.CanInvoke(onMoved))
+            return gump;
+
+        return OnMain(() => {
+            var debounce = new Debounce(() => api?.ScheduleCallback(onMoved), 100, maxWaitMs: 500);
+            gump.Control.Moved += (_, _) => debounce.Invoke();
+            gump.Control.Disposed += (_, _) => debounce.Dispose();
+            return gump;
         });
     }
 }

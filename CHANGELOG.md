@@ -2,6 +2,50 @@
 All notable changes to TazUO will be recorded here.
 
 ---
+## 11/26/26
+* ***Legion:*** Added `API.GetWindowTitle()` and `API.SetWindowTitle(title)` to read and set the game window's title bar text - the getter omits the TazUO name/version suffix, an empty or null title restores the default, and the suffix is still appended automatically
+* ***Legion:*** Gump controls now expose `Bounds`, a settable `ApiRect` carrying `X`, `Y`, `Width` and `Height` - reading it takes one main-thread call and assigning it applies all four in a single non-blocking task, instead of four separate property accesses
+* ***Fix:*** A custom house component can now be erased, replaced or eyedropped on the tile it was just placed on - a press on the last placed tile was being swallowed, so it could only be removed or replaced after placing something else elsewhere
+* ***Fix:*** Auto-open corpses no longer wastes an object-delay cycle on a corpse that is out of range or already gone by the time it is dequeued - the queue now runs the next queued corpse the same tick instead
+* ***Fix:*** Uncommon crash upon receiving a chat message during shutdown - [P.R 1246](https://github.com/PlayTazUO/TazUO/pull/1246) ([yuval-po](https://github.com/yuval-po))
+
+## 11/23/26
+* ***Legion:*** Gump controls now expose `X`, `Y`, `Width`, `Height`, `Alpha`, `Tooltip`, `EntityTooltip` and `AcceptMouseInput` as directly settable properties (e.g. `label.X = 55`), avoiding the returned wrapper per assignment when building or laying out controls
+* ***Fix:*** UltimaLive blocks at the end of the map or statics file are no longer resent by the server at each query, removing the last static of a block now removes it from the screen, and a live map update received before a facet's first block query no longer throws a `NullReferenceException` - [P.R 1238](https://github.com/PlayTazUO/TazUO/pull/1238) ([DavideRei](https://github.com/DavideRei))
+* ***Fix:*** Blocking Legion API calls that wait on the client (target, gump and pathfinding waits) no longer take up to a full frame to return at high frame rates - the main thread queue is now serviced at the start of each update, again right after network packets are processed, and during the idle time that used to be a plain sleep
+* ***Fix:*** The Script Manager's menu bar (Menu, Add, search) now stays pinned at the top of the window - only the script and group list scrolls, instead of the whole window contents including the menu bar
+* ***Fix:*** Modern windows only show the reset-to-auto-size button in the title bar once they have been manually resized (or restored with a previously saved size), and it disappears again when clicked so the window is back to auto sizing
+
+## 11/19/26
+* ***Feature:*** New `Hovered nameplates follow their mobile` option in the nameplate settings, off by default - when on, a hovered nameplate keeps following its mobile while you or it walks, instead of staying under the mouse - [P.R 1220](https://github.com/PlayTazUO/TazUO/pull/1220) ([DavideRei](https://github.com/DavideRei))
+* ***Legion:*** Modern gumps now expose `GetMinWidth`/`SetMinWidth` and `GetMinHeight`/`SetMinHeight`, so the minimum resize size can be read and changed after creation instead of only at creation time
+* ***Legion:*** Gump text boxes now expose `MeasuredSize`, returning the renderer-measured text width (`MeasuredSize.X`) and height (`MeasuredSize.Y`) in pixels
+* ***Legion:*** Added `API.Gumps.CreateGumpExternalImage` to display an image downloaded from a URL, with `ApiUiExternalUrlImage.LoadImageFromUrl` to change the image after creation
+* ***Feature:*** External images (`CreateGumpExternalImage`, poll images) now accept inline `data:` URIs as well as URLs, so an image can be supplied without a web host - both base64 and percent-encoded payloads are supported
+* ***Fix:*** Gump external images no longer create their GPU texture from a background thread - downloading and decoding bytes still happen off the game loop, but texture creation is queued to the main thread instead of racing with rendering
+
+## 11/18/26
+* ***Fix:*** Scrollbars on the shop and skills gumps no longer sit too far to the right - the bar position was being recomputed every frame from the padded scroll area width, and the offset is now scaled with the gump so scaled gumps stay aligned too
+
+## 11/16/26
+* ***Fix:*** Autoloot no longer re-scans every item in a corpse for each item event and no longer re-scans every in-range corpse on every step - opening many corpses no longer causes noticeable stalls
+* ***Fix:*** Item moves rejected by the server now report completion for the canceled queued actions, so autoloot no longer leaves items marked as in-flight or gets stuck on its pending count
+* ***Feature:*** The sound filter's recently played list now keeps the last 30 sounds instead of 5, shown in a scrollable area with the most recent at the top
+* ***Legion:*** Added `API.Gumps.AddGumpOnMoved` to run a callback after a gump is dragged to a new position - the callback is debounced so it fires once the gump settles
+
+## 11/15/26
+* ***Fix:*** Changing the size of a Legion API scroll area now resizes and repositions its scrollbar for both the classic and modern scroll areas - previously the bar kept its old position and height after `SetWidth`/`SetHeight`
+* ***Fix:*** Autolooter does not recognize the 'Any' (-1) graphic filter sentinel - [P.R 1224](https://github.com/PlayTazUO/TazUO/pull/1224) ([yuval-po](https://github.com/yuval-po)) 
+* ***Fix:*** An invalid regex in an auto loot or scavenger entry no longer crashes the client - a pattern that cannot compile is logged and treated as never matching, and entering one in the regex editor now shows an in-game warning and clears the field
+* ***Fix:*** Paperdoll equipment no longer crashes the client when an equipped item's graphic is outside the static tile table (e.g. custom art or a PNG art override) - the tiledata lookup now falls back to an empty entry instead of throwing `IndexOutOfRangeException`
+* ***Fix:*** Login no longer crashes with `DirectoryNotFoundException` when the `LegionScripts` folder is missing, locked or on an unreachable drive - failed folder scans and unreadable script files are logged as warnings and skipped, so the remaining scripts still load
+
+## 11/14/26
+* ***Fix:*** Multiple bug fixes pertaining to marker file loading - [P.R 1222](https://github.com/PlayTazUO/TazUO/pull/1222) ([yuval-po](https://github.com/yuval-po)) 
+* ***Fix:*** Overhead texts (speech, the name label shown when a mobile comes into view) no longer slide behind the nameplate when zoomed in with `Scale overheads with zoom` off, and they and the HP percentage now leave a small gap above the nameplate instead of touching its edge - [P.R 1221](https://github.com/PlayTazUO/TazUO/pull/1221) ([DavideRei](https://github.com/DavideRei))
+
+## 11/13/26
+* ***Fix:*** The weather start message shows again when the same weather returns after the previous one ended on its own timer or with a zero-intensity packet - those endings now count as a stop. With the classic weather, the same weather arriving after its timer ran out is no longer dropped as still active
 
 ## 11/09/26
 * ***Fix:*** Item moves rejected by the server now remove the item from the move queue and return it to where it came from - queued loot/organizer/script moves no longer keep retrying a rejected item or leave it stuck after a denied pickup or drop

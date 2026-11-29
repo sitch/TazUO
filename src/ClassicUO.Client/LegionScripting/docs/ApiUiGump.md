@@ -245,6 +245,32 @@ g.Add(img)
 
 ---
 
+### CreateGumpExternalImage
+`(url, width, height)`
+Create an image control that downloads and displays an image from a URL.
+The download happens in the background; the control draws nothing until the image is ready and keeps
+its configured size in the meantime. Images are cached per URL.
+
+**Example:**
+
+```py
+img = API.Gumps.CreateGumpExternalImage("https://example.com/picture.png", 200, 200)
+img.SetPos(10, 10)
+g.Add(img)
+```
+
+**Parameters:**
+
+| Name | Type | Optional | Description |
+| --- | --- | --- | --- |
+| `url` | `string` | ❌ No | Absolute URL of the image to download, or an inline data URI ( `data:image/png;base64,...`) |
+| `width` | `int` | ✅ Yes | Display width in pixels |
+| `height` | `int` | ✅ Yes | Display height in pixels |
+
+**Return Type:** `ApiUiExternalUrlImage` - An external URL image control
+
+---
+
 ### CreateGumpButton
 `(text, hue, normal, pressed, hover)`
 Create a button for gumps.
@@ -601,6 +627,33 @@ while True:
 
 ---
 
+### AddControlOnDoubleClick
+`(control, onDoubleClick, leftOnly)`
+Add an onDoubleClick callback to a control.
+
+**Example:**
+
+```py
+def myfunc:
+  API.SysMsg("Something double clicked!")
+bg = API.Gumps.CreateGumpColorBox(0.7, "#D4202020")
+API.Gumps.AddControlOnDoubleClick(bg, myfunc)
+while True:
+  API.ProcessCallbacks()
+```
+
+**Parameters:**
+
+| Name | Type | Optional | Description |
+| --- | --- | --- | --- |
+| `control` | `object` | ❌ No | The control listening for double clicks |
+| `onDoubleClick` | `object` | ❌ No | The callback function |
+| `leftOnly` | `bool` | ✅ Yes | Only accept left mouse double clicks? |
+
+**Return Type:** `object` - Returns the control so methods can be chained.
+
+---
+
 ### AddControlOnDisposed
 `(control, onDispose)`
 Add onDispose(Closed) callback to a control.
@@ -628,6 +681,37 @@ API.Gumps.AddControlOnDisposed(gump, onClose)
 | `onDispose` | `object` | ❌ No |  |
 
 **Return Type:** `ApiUiBaseControl`
+
+---
+
+### AddGumpOnMoved
+`(gump, onMoved)`
+Add an onMoved callback to a gump. The callback fires after the gump has been dragged to a new position.
+
+**Example:**
+
+```py
+def onMoved():
+    API.SysMsg(f"Gump moved to {gump.GetX()}, {gump.GetY()}")
+
+gump = API.Gumps.CreateGump()
+gump.SetRect(100, 100, 200, 200)
+
+API.Gumps.AddGumpOnMoved(gump, onMoved)
+API.Gumps.AddGump(gump)
+
+while True:
+  API.ProcessCallbacks()
+```
+
+**Parameters:**
+
+| Name | Type | Optional | Description |
+| --- | --- | --- | --- |
+| `gump` | `ApiUiBaseControl` | ❌ No | The gump listening for movement |
+| `onMoved` | `object` | ❌ No | The callback function |
+
+**Return Type:** `ApiUiBaseControl` - Returns the gump so methods can be chained.
 
 ---
 

@@ -14,6 +14,7 @@ All methods, properties, enums, etc need to pre prefaced with `API.` for example
 :::
 
 
+*This was generated on `11/26/26`.*
 
 ## Properties
 ### `Events`
@@ -43,6 +44,14 @@ Get this scripts full filename
 **Type:** `string`
 
 Get the full path to the file, no filename included. Use API.ScriptName to get the script.
+
+### `RelativeScriptPath`
+
+**Type:** `string`
+
+Get this script's path relative to the LegionScripts folder, including the filename
+(e.g. "mygroup/MyScript.py"). Uses '/' separators and the same form as
+ListRunningScripts, so it can be passed to ToggleScript, PlayScript, StopScript and IsScriptRunning.
 
 ### `Backpack`
 
@@ -4283,6 +4292,47 @@ API.SysMsg(f"Viewport at {vp.X},{vp.Y} size {vp.Width}x{vp.Height}")
 ```
 
 **Return Type:** `Rectangle` - A Rectangle with X, Y, Width and Height of the game viewport in screen pixels, or an empty Rectangle if the game scene is not active.
+
+---
+
+### GetWindowTitle
+
+Get the current text shown in the game window's title bar, without the
+TazUO name/version suffix. This includes any player name or title bar
+stats if those features are enabled.
+Returns an empty string when the window is showing its default title.
+
+**Example:**
+
+```py
+API.SysMsg(API.GetWindowTitle())
+```
+
+**Return Type:** `string` - The current title bar text, excluding the TazUO suffix.
+
+---
+
+### SetWindowTitle
+`(title)`
+Set the game window's title bar text.
+The TazUO name/version suffix is appended automatically. Passing null or an
+empty string restores the default title.
+Note: if title bar stats are enabled, they will overwrite this text on the
+next stat update.
+
+**Example:**
+
+```py
+API.SetWindowTitle("Farming")
+```
+
+**Parameters:**
+
+| Name | Type | Optional | Description |
+| --- | --- | --- | --- |
+| `title` | `string` | ❌ No | The text to show before the TazUO suffix. |
+
+**Return Type:** `void` *(Does not return anything)*
 
 ---
 

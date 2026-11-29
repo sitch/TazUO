@@ -1332,8 +1332,7 @@ namespace ClassicUO.Game.Scenes
 
                 _world.CustomHouseManager.OnTargetWorld(obj);
                 _timeToPlaceMultiInHouseCustomization = Time.Ticks + 50;
-                _lastSelectedMultiPositionInHouseCustomization.X = obj.X;
-                _lastSelectedMultiPositionInHouseCustomization.Y = obj.Y;
+                _lastSelectedMultiPositionInHouseCustomization = new Point3D(obj.X, obj.Y, obj.Z);
                 return;
             }
 
@@ -1353,7 +1352,7 @@ namespace ClassicUO.Game.Scenes
 
         public override bool Draw(UltimaBatcher2D batcher)
         {
-            if (!_world.InGame)
+            if (!_world.InGame || _world.IsAwaitingRequestedMap)
             {
                 // No world/light targets are rendered on this path, so nothing discards the screen
                 // target - draw the background directly (GameController skips it for this scene).
