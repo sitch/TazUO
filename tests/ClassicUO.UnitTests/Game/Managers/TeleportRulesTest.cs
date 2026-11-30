@@ -231,6 +231,14 @@ namespace ClassicUO.UnitTests.Game.Managers
         }
 
         [Theory]
+        [InlineData(0f, 1f)]
+        [InlineData(15f, 0.5f)]
+        [InlineData(30f, 0f)]
+        [InlineData(34f, 0f)]   // the server may hold it this long
+        public void Remaining_FallsOverTheServersThirtySeconds(float age, float expected) =>
+            Assert.Equal(expected, TeleportTargets.RemainingAt(age), 3);
+
+        [Theory]
         [InlineData("That location is blocked.", "blocked")]
         [InlineData("Target cannot be seen.", "nosight")]
         [InlineData("That is too far away.", "toofar")]

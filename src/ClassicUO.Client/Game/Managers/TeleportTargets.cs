@@ -33,6 +33,10 @@ namespace ClassicUO.Game.Managers
         /// <summary>Reaches past the spell's range, so a short detour round a wall counts as a walk.</summary>
         private const int FLOOD_RADIUS = TeleportRules.RANGE + 8;
         private const int OUTCOME_MS = 3000;
+        /// <summary>A 3rd circle cursor opens a second after the words; the rest is for a bad connection.</summary>
+        private const uint CURSOR_AFTER_WORDS_MS = 4000;
+        /// <summary>Spell.CastTimer: Target.BeginTimeout( 30 s ).</summary>
+        internal const float CURSOR_SEC = 30f;
 
         public static TeleportTargets Instance { get; } = new();
 
@@ -80,6 +84,10 @@ namespace ClassicUO.Game.Managers
         private uint _judgedAt, _floodedAt;
         private bool _valid;
 
+        private uint _cursorCount, _openedAt, _wordsAt;
+        private int _wordsSpell;
+        private bool _cursorTeleports;
+
         private bool _wasActive;
         private (uint serial, int x, int y, int z, ushort graphic) _targetBefore;
         private Attempt _attempt;
@@ -89,22 +97,73 @@ namespace ClassicUO.Game.Managers
         public IReadOnlyList<Destination> Destinations => _destinations;
 
         /// <summary>The Teleport cursor is up and the overlay is on, so the flat range tint stands aside.</summary>
-        public static bool IsActive(World world)
+        public bool Active => _wasActive;
+
+        /// <summary>Seconds the server has had the cursor open, as seen here.</summary>
+        public float Age => (Time.Ticks - _openedAt) / 1000f;
+
+        /// <summary>
+        /// Whether the cursor now up is Teleport's. The client's own cast tracking can't say: it
+        /// gives every spell 10 s from its power words, and drops a cast at any change of hit
+        /// points, while the server holds the cursor for 30 s or more whatever happens to them.
+        /// So the words name the spell, the next cursor is its, and it stays so until that cursor
+        /// goes or another opens.
+        /// </summary>
+        private bool CursorIsTeleports(World world)
         {
-            if (world?.Player == null || world.Map == null || ProfileManager.CurrentProfile?.ShowTeleportTargets != true)
-                return false;
-            if (!world.TargetManager.IsTargeting || world.TargetManager.TargetingState != CursorTarget.Position)
-                return false;
+            TargetManager targets = world.TargetManager;
+            uint count = targets.ServerCursorCount;
 
-            SpellVisualRangeManager spells = SpellVisualRangeManager.Instance;
+            if (count != _cursorCount)
+            {
+                _cursorCount = count;
+                _openedAt = Time.Ticks;
+                _cursorTeleports = _wordsSpell == SPELL_ID
+                    && Time.Ticks - _wordsAt < CURSOR_AFTER_WORDS_MS
+                    && SpellVisualRangeManager.Instance.LastCastFailedTick < _wordsAt;
+                // One cursor to a cast.
+                _wordsSpell = 0;
+            }
 
-            return spells.GetCurrentSpell()?.ID == SPELL_ID && spells.IsTargetingAfterCasting();
+            if (!targets.IsTargeting)
+                _cursorTeleports = false;
+
+            return _cursorTeleports && targets.TargetingState == CursorTarget.Position;
         }
 
-        /// <summary>Once a frame, before drawing. True when there is something to draw.</summary>
+        /// <summary>
+        /// The player's power words, whichever spell's: a second cast ends the first on the server.
+        /// Read here, not from SpellCastBegin, which a recast of the same spell does not raise.
+        /// </summary>
+        public void OnRawMessage(object sender, MessageEventArgs e)
+        {
+            if (_world?.Player == null || !ReferenceEquals(e.Parent, _world.Player) || string.IsNullOrEmpty(e.Text))
+                return;
+
+            int spell = SpellVisualRangeManager.Instance.SpellOfWords(e.Text);
+
+            if (spell != 0)
+            {
+                _wordsSpell = spell;
+                _wordsAt = Time.Ticks;
+            }
+        }
+
+        /// <summary>
+        /// How much of the cursor's life is left, 1 to 0. The server's timer is 30 s, looked at
+        /// every 5 (RunUO's FiveSeconds priority), so it goes somewhere in 30 to 35: measured 31.2
+        /// and 32.2 on 2026-11-30. 0 is "it may go any moment", not "gone".
+        /// </summary>
+        public float Remaining => RemainingAt(Age);
+
+        internal static float RemainingAt(float age) => Math.Clamp(1f - age / CURSOR_SEC, 0f, 1f);
+
+        /// <summary>Once a frame, before the tiles are drawn. True while there is something to draw.</summary>
         public bool Update(World world)
         {
-            bool active = IsActive(world);
+            // The cursor is followed even with the overlay off, or a stale one could be taken for Teleport's.
+            bool active = world?.Player != null && world.Map != null && CursorIsTeleports(world)
+                && ProfileManager.CurrentProfile?.ShowTeleportTargets == true;
             _world = world;
 
             if (world?.Player == null || world.Map == null)

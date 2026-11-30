@@ -18,6 +18,7 @@ namespace ClassicUO.Game.Scenes
 
         private const float TELEPORT_FILL = 0.34f;
         private const float TELEPORT_EDGE = 0.95f;
+        private const float TELEPORT_FADED = 0.3f;
 
         // Over a floor or the land and its own clutter's base, under mobiles and anything a row nearer.
         private const float TELEPORT_DEPTH_LAND = RenderDepth.Land + 0.005f;
@@ -36,11 +37,10 @@ namespace ClassicUO.Game.Scenes
         /// </summary>
         private void DrawTeleportTargets(UltimaBatcher2D batcher)
         {
-            _teleportTargets = TeleportTargets.Instance.Update(_world);
-
             if (!_teleportTargets)
                 return;
 
+            float life = TeleportLife();
             batcher.SetStencil(DepthStencilState.DepthRead);
 
             foreach (TeleportTargets.Destination d in TeleportTargets.Instance.Destinations)
@@ -54,12 +54,12 @@ namespace ClassicUO.Game.Scenes
                 float depth = obj.CalculateDepthZ() + (obj is Land ? TELEPORT_DEPTH_LAND : TELEPORT_DEPTH_SURFACE);
 
                 TeleportDiamond(obj, d.Z, out Vector2 pos, out UltimaBatcher2D.YOffsets off);
-                FillTeleportDiamond(batcher, pos, ref off, color, TELEPORT_FILL, depth);
+                FillTeleportDiamond(batcher, pos, ref off, color, TELEPORT_FILL * life, depth);
 
                 // The border of each patch, not a grid over it.
                 TeleportTargets t = TeleportTargets.Instance;
                 EdgeTeleportDiamond(
-                    batcher, pos, off, color, TELEPORT_EDGE, 2f, depth,
+                    batcher, pos, off, color, TELEPORT_EDGE * life, 2f, depth,
                     !t.HasNear(obj.X, obj.Y - 1, d.Z),
                     !t.HasNear(obj.X + 1, obj.Y, d.Z),
                     !t.HasNear(obj.X, obj.Y + 1, d.Z),
@@ -68,6 +68,20 @@ namespace ClassicUO.Game.Scenes
             }
 
             batcher.SetStencil(null);
+        }
+
+        /// <summary>
+        /// The overlay's strength: full when the cursor opens, falling evenly to TELEPORT_FADED
+        /// at 30 s. From there the server takes the cursor back any moment, and it breathes.
+        /// </summary>
+        private static float TeleportLife()
+        {
+            float left = TeleportTargets.Instance.Remaining;
+
+            if (left > 0f)
+                return TELEPORT_FADED + (1f - TELEPORT_FADED) * left;
+
+            return TELEPORT_FADED * (0.75f + 0.5f * MathF.Abs(MathF.Sin(Time.Ticks / 160f)));
         }
 
         /// <summary>The verdict under the mouse, over everything: the tile ringed, and in words what the server would say.</summary>
@@ -96,6 +110,9 @@ namespace ClassicUO.Game.Scenes
                 TeleportVerdict.House => "House",
                 _ => "Blocked",
             };
+
+            float left = TeleportTargets.CURSOR_SEC - targets.Age;
+            text += left > 0 ? $" · {(int)MathF.Ceiling(left)}s" : " · fading";
 
             TeleportDiamond(obj, z, out Vector2 pos, out UltimaBatcher2D.YOffsets off);
             FillTeleportDiamond(batcher, pos, ref off, color, 0.3f, 0f);

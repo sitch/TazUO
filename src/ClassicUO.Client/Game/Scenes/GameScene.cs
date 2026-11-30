@@ -245,6 +245,7 @@ namespace ClassicUO.Game.Scenes
             SpellDefinition.LoadCustomSpells(_world);
             SpellVisualRangeManager.Instance.OnSceneLoad();
             EventSink.MessageReceived += TeleportTargets.Instance.OnMessage;
+            EventSink.RawMessageReceived += TeleportTargets.Instance.OnRawMessage;
             AutoLootManager.Instance.OnSceneLoad();
             AutoSkinningManager.Instance.OnSceneLoad();
             ScavengerManager.Instance.OnSceneLoad();
@@ -463,6 +464,7 @@ namespace ClassicUO.Game.Scenes
             SpellVisualRangeManager.Instance.Save();
             SpellVisualRangeManager.Instance.OnSceneUnload();
             EventSink.MessageReceived -= TeleportTargets.Instance.OnMessage;
+            EventSink.RawMessageReceived -= TeleportTargets.Instance.OnRawMessage;
             AutoLootManager.Instance.OnSceneUnload();
             GridHighlightData.Unload();
             AutoSkinningManager.Instance.OnSceneUnload();
@@ -1542,6 +1544,8 @@ namespace ClassicUO.Game.Scenes
         private void DrawWorld(UltimaBatcher2D batcher, ref Matrix matrix)
         {
             BeginHighlightFrame();
+            // In Mani Ylem mod: before the tiles, whose range tint it replaces.
+            _teleportTargets = TeleportTargets.Instance.Update(_world);
 
             Profiler.EnterContext("WorldSelection");
             FillGameObjectList();

@@ -280,7 +280,7 @@ public static class MiscTab
             Option.Checkbox(
                 "Show where Teleport can land",
                 new Accessor<bool>(() => profile.ShowTeleportTargets),
-                "While the Teleport cursor is up, colours the tiles the server would accept: gold where only the teleport gets there, green where you could walk. The tile under the mouse says why not. Needs spell indicators on.",
+                "While the Teleport cursor is up, colours the tiles the server would accept: gold where only the teleport gets there, green where you could walk. The tile under the mouse says why not. Fades with the 30 seconds the server holds the cursor.",
                 new SearchMetadata("Show where Teleport can land", Keywords: ["teleport", "spell", "target"])
             ),
             Option.Checkbox(

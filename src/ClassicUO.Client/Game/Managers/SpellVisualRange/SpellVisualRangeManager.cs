@@ -155,6 +155,10 @@ namespace ClassicUO.Game.Managers.SpellVisualRange
 
         public SpellRangeInfo GetCurrentSpell() => currentSpell;
 
+        /// <summary>The spell these power words cast, or 0.</summary>
+        public int SpellOfWords(string words) =>
+            loaded && spellRangePowerWordCache.TryGetValue(words.Trim(), out SpellRangeInfo spell) ? spell.ID : 0;
+
         /// <summary>
         /// Starts tracking a cast as soon as the client sends the cast packet, rather than waiting for the
         /// server's power-word message. Does nothing when the option is disabled or the spell has no
@@ -297,7 +301,7 @@ namespace ClassicUO.Game.Managers.SpellVisualRange
             if (spell == null) return hue;
 
             // In Mani Ylem mod: Teleport shows the tiles it can land on instead (TeleportTargets).
-            if (spell.ID == TeleportTargets.SPELL_ID && TeleportTargets.IsActive(World)) return hue;
+            if (spell.ID == TeleportTargets.SPELL_ID && TeleportTargets.Instance.Active) return hue;
 
             // Range indicator: full cast-range tint while targeting (or opted into during the cast).
             if (IsTargetingAfterCasting() && spell.CastRange > 0 && o.Distance <= spell.CastRange) hue = spell.Hue;
