@@ -278,6 +278,12 @@ public static class MiscTab
                 new SearchMetadata("Use In Mani Ylem shard timings", Keywords: ["spell", "cast", "timing"])
             ),
             Option.Checkbox(
+                "Show where Teleport can land",
+                new Accessor<bool>(() => profile.ShowTeleportTargets),
+                "While the Teleport cursor is up, colours the tiles the server would accept: gold where only the teleport gets there, green where you could walk. The tile under the mouse says why not. Needs spell indicators on.",
+                new SearchMetadata("Show where Teleport can land", Keywords: ["teleport", "spell", "target"])
+            ),
+            Option.Checkbox(
                 "Highlight unpicked chests",
                 new Accessor<bool>(() => profile.HighlightUnpickedChests),
                 search: new SearchMetadata("Highlight unpicked chests", Keywords: ["chest", "lockpick", "outline"])

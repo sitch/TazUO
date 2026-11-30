@@ -866,6 +866,8 @@ namespace ClassicUO.Configuration
         // this is inert anywhere but In Mani Ylem, and new characters here get the
         // calibrated cast/recovery values without a per-character toggle.
         public bool UseShardSpellTimings { get; set => SetProperty(ref field, value); } = true;
+        // Teleport's cursor colours the tiles the server would take, in place of the range tint.
+        public bool ShowTeleportTargets { get; set => SetProperty(ref field, value); } = true;
         // FNA calls SDL_DisableScreenSaver() on window creation and again on every
         // focus-gain and mouse-enter, which on Wayland becomes a D-Bus screensaver
         // inhibit, so the desktop never dims while the client is up. The usual

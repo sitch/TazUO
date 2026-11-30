@@ -244,6 +244,7 @@ namespace ClassicUO.Game.Scenes
             GameController.UpdateBackgroundHueShader();
             SpellDefinition.LoadCustomSpells(_world);
             SpellVisualRangeManager.Instance.OnSceneLoad();
+            EventSink.MessageReceived += TeleportTargets.Instance.OnMessage;
             AutoLootManager.Instance.OnSceneLoad();
             AutoSkinningManager.Instance.OnSceneLoad();
             ScavengerManager.Instance.OnSceneLoad();
@@ -461,6 +462,7 @@ namespace ClassicUO.Game.Scenes
             TileMarkerManager.Instance.Save();
             SpellVisualRangeManager.Instance.Save();
             SpellVisualRangeManager.Instance.OnSceneUnload();
+            EventSink.MessageReceived -= TeleportTargets.Instance.OnMessage;
             AutoLootManager.Instance.OnSceneUnload();
             GridHighlightData.Unload();
             AutoSkinningManager.Instance.OnSceneUnload();
@@ -1436,6 +1438,7 @@ namespace ClassicUO.Game.Scenes
             batcher.Begin(null, Camera.ViewTransformMatrix);
             DrawBlockGrid(batcher);
             DrawHighlightLabels(batcher);
+            DrawTeleportHover(batcher);
             batcher.End();
 
             gd.Viewport = rViewport;
@@ -1579,6 +1582,9 @@ namespace ClassicUO.Game.Scenes
             // In Mani Ylem mod: highlighted items through walls, then through ceilings.
             DrawHighlightXray(batcher);
             DrawCulledHighlights(batcher);
+
+            // In Mani Ylem mod: where the Teleport cursor may land.
+            DrawTeleportTargets(batcher);
 
             batcher.SetStencil(null);
 
