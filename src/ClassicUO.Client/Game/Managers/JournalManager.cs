@@ -13,6 +13,8 @@ namespace ClassicUO.Game.Managers
 {
     public sealed class JournalManager
     {
+        private static readonly TimeSpan _logsKept = TimeSpan.FromDays(365);
+
         private StreamWriter _fileWriter;
         private bool _writerHasException;
 
@@ -113,13 +115,14 @@ namespace ClassicUO.Game.Managers
 
                     try
                     {
-                        string[] files = Directory.GetFiles(path, "*_journal.txt");
-                        Array.Sort(files);
-                        Array.Reverse(files);
+                        // By age, not by count: a round of logins writes a file per character, so
+                        // a hundred files can be two days of play.
+                        DateTime oldest = DateTime.UtcNow - _logsKept;
 
-                        for (int i = files.Length - 1; i >= 100; --i)
+                        foreach (string file in Directory.GetFiles(path, "*_journal.txt"))
                         {
-                            File.Delete(files[i]);
+                            if (File.GetLastWriteTimeUtc(file) < oldest)
+                                File.Delete(file);
                         }
                     }
                     catch
