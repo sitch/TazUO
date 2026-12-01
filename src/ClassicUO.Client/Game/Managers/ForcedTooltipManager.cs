@@ -49,13 +49,22 @@ namespace ClassicUO.Game.Managers
                 return false;
             }
 
-            // Player-directed action feedback ("You are unable to pick this lock",
-            // "You must wait to perform another action", "You can't see that") arrives
-            // addressed to the targeted item's serial and lands inside the single-click
-            // window. Real item properties are noun phrases or "Key: value" lines and
-            // never start with "You". Returning false here lets the message flow to the
-            // journal normally (no swallow) and skips OPL.AddLabel (no tooltip pollution).
-            if (LooksLikePlayerDirected(text)) return false;
+            // Action feedback ("You are unable to pick this lock", "The lock quickly yields
+            // to your skill.") arrives addressed to the targeted item's serial and lands
+            // inside the single-click window, which a chest whose glow is still undecided
+            // keeps open on every frame. Real item properties are noun phrases or
+            // "Key: value" lines. Returning false here lets the message flow to the journal
+            // normally (no swallow) and skips OPL.AddLabel (no tooltip pollution).
+            if (LooksLikePlayerDirected(text) || IsLockYieldMessage(text)) return false;
+
+            // "cannot be picked by normal means" is not a property of the chest either:
+            // record it as a puzzle position (so the in-world glow flips magenta) and let
+            // the player, and a script waiting on the pick, hear it.
+            if (PickedChestRegistry.IsPuzzleLockFailMessage(text))
+            {
+                PickedChestRegistry.RecordPuzzle(parent.X, parent.Y, world.MapIndex);
+                return false;
+            }
 
             // In Mani Ylem mod: every line of the answer, the bare name included, tells
             // the locked-down check that the shard answered and what it said.
@@ -76,28 +85,10 @@ namespace ClassicUO.Game.Managers
                 if (labelText.StartsWith(prefix))
                     labelText = labelText.Substring(prefix.Length).TrimStart();
 
-                // Skill-fail "cannot be picked by normal means" arrives through this same
-                // channel because the server addresses it to the chest's serial within
-                // the single-click window. It's NOT a property of the chest — record it
-                // as a puzzle position (so the in-world glow flips magenta) and drop the
-                // text so it never lands in LabelData and pollutes the tooltip.
-                if (PickedChestRegistry.IsPuzzleLockFailMessage(labelText))
-                {
-                    PickedChestRegistry.RecordPuzzle(parent.X, parent.Y, world.MapIndex);
-                    return true;
-                }
-
                 world.OPL.AddLabel(parent.Serial, labelText);
             }
             else
             {
-                // Same skill-fail short-circuit for items without a prior OPL entry —
-                // never let the puzzle-lock message become the chest's "Name".
-                if (PickedChestRegistry.IsPuzzleLockFailMessage(text))
-                {
-                    PickedChestRegistry.RecordPuzzle(parent.X, parent.Y, world.MapIndex);
-                    return true;
-                }
                 // No prior OPL entry — use the label text as the Name. Matches the original
                 // ForcedTooltipManager behavior for pre-OPL shards.
                 //
@@ -119,6 +110,14 @@ namespace ClassicUO.Game.Managers
         {
             return !string.IsNullOrEmpty(text)
                 && text.StartsWith("You ", System.StringComparison.OrdinalIgnoreCase);
+        }
+
+        // Cliloc 502076, the answer to a pick that opened the lock. The shard addresses it to
+        // the chest; swallowed, a chest picked open looked like one that was never locked.
+        internal static bool IsLockYieldMessage(string text)
+        {
+            return !string.IsNullOrEmpty(text)
+                && text.StartsWith("The lock quickly yields", System.StringComparison.OrdinalIgnoreCase);
         }
 
         // True for strings that are clearly property/tooltip text rather than an item's
