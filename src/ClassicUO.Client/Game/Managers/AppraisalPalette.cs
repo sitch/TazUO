@@ -455,6 +455,16 @@ namespace ClassicUO.Game.Managers
         // as loud as one: violet, heavy, breathing, through walls, labelled, chimed.
         private static readonly LooseStyle DefaultLooseStealable = new LooseStyle(new Color(0xA8, 0x6B, 0xFF), 1f, 0.8f,
             weight: 2, pulse: true, label: "Stealable", labelHue: 1153, sound: 0x1EB);
+        // Things that open a way and are drawn to be missed (SecretPassages): lime, which
+        // nothing else in the world wears, heavy, breathing, through walls, labelled. A
+        // switch is plain to see once looked for, and a false wall only a guess, so both
+        // are quieter.
+        private static readonly LooseStyle DefaultSecretDoor = new LooseStyle(new Color(0xB8, 0xFF, 0x2E), 1f, 0.9f,
+            weight: 2, pulse: true, label: "Secret door", labelHue: 68, sound: 0x1EB);
+        private static readonly LooseStyle DefaultSecretSwitch = new LooseStyle(new Color(0xB8, 0xFF, 0x2E), 1f, 0.7f,
+            label: "Switch", labelHue: 68, sound: 0x1EB);
+        private static readonly LooseStyle DefaultSecretWall = new LooseStyle(new Color(0x8C, 0xC8, 0x3C), 0.9f, 0.6f,
+            label: "False wall?", labelHue: 68);
         private const string DefaultLooseZones = "in_mani_ylem_guard_zones.zones.json";
 
         private static HashSet<ushort> Range(ushort first, ushort last)
@@ -507,6 +517,9 @@ namespace ClassicUO.Game.Managers
         private static LooseStyle _looseHouse = DefaultLooseHouse;
         private static LooseStyle _looseWild = DefaultLooseWild;
         private static LooseStyle _looseStealable = DefaultLooseStealable;
+        private static LooseStyle _secretDoor = DefaultSecretDoor;
+        private static LooseStyle _secretSwitch = DefaultSecretSwitch;
+        private static LooseStyle _secretWall = DefaultSecretWall;
         private static string _looseZones = DefaultLooseZones;
         private static Dictionary<uint, HighlightGrade> _rareContainers = new(DefaultRareContainers);
 
@@ -726,6 +739,13 @@ namespace ClassicUO.Game.Managers
         public static LooseStyle LooseHouse { get { MaybeReload(); return _looseHouse; } }
         public static LooseStyle LooseWild { get { MaybeReload(); return _looseWild; } }
         public static LooseStyle LooseStealable { get { MaybeReload(); return _looseStealable; } }
+        /// <summary>How a secret door, a switch or a false wall is drawn (<see cref="SecretPassages"/>).</summary>
+        public static LooseStyle Secret(SecretKind kind)
+        {
+            MaybeReload();
+            return kind == SecretKind.Switch ? _secretSwitch : kind == SecretKind.Wall ? _secretWall : _secretDoor;
+        }
+
         /// <summary>The guard-zone file in Data/Client that says where the towns are.</summary>
         public static string LooseZones { get { MaybeReload(); return _looseZones; } }
 
@@ -974,6 +994,16 @@ namespace ClassicUO.Game.Managers
                 _looseStealable = ReadLoose(lo, "stealable", DefaultLooseStealable);
                 string zones = Str(lo, "zones");
                 if (zones != null) _looseZones = zones.Trim();
+            }
+
+            _secretDoor = DefaultSecretDoor;
+            _secretSwitch = DefaultSecretSwitch;
+            _secretWall = DefaultSecretWall;
+            if (root.TryGetProperty("secrets", out JsonElement sec) && sec.ValueKind == JsonValueKind.Object)
+            {
+                _secretDoor = ReadLoose(sec, "door", DefaultSecretDoor);
+                _secretSwitch = ReadLoose(sec, "switch", DefaultSecretSwitch);
+                _secretWall = ReadLoose(sec, "wall", DefaultSecretWall);
             }
 
             _rareContainers = new Dictionary<uint, HighlightGrade>(DefaultRareContainers);

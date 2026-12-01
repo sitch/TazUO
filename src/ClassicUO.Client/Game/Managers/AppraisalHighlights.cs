@@ -70,6 +70,9 @@ namespace ClassicUO.Game.Managers
             LoosePlace place = Loose(world, item);
             if (!Wins(place))
                 _warned.Remove(item.Serial);   // locked again or carried off: warn afresh next time
+            // A secret door, a switch: fixed, so never loose, and no appraisal says more.
+            if (!Wins(place) && SecretPassages.TryLook(world, item, out look))
+                return true;
             AskLandmark(world, item);
             bool appraised = !item.ItemData.IsContainer && TryAppraisalLook(world, item, out look);
             if (Wins(place) && TryLooseLook(world, item, place, out HighlightLook warn))
@@ -293,7 +296,7 @@ namespace ClassicUO.Game.Managers
         /// tiles of the edge don't count: RunUO's house region (where the shard says
         /// "locked down") leaves out the front steps the footprint includes.
         /// </summary>
-        private static uint HouseAt(World world, int x, int y, int inset)
+        internal static uint HouseAt(World world, int x, int y, int inset)
         {
             foreach (House house in world.HouseManager.Houses)
             {

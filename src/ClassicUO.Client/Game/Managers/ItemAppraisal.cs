@@ -267,6 +267,7 @@ namespace ClassicUO.Game.Managers
         {
             _cache.Clear();
             LockedDownLabels.Clear();
+            SecretPassages.Clear();
         }
 
         public static Result Appraise(World world, uint serial)
