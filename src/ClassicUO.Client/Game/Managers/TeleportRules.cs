@@ -220,7 +220,7 @@ namespace ClassicUO.Game.Managers
 
                 int pieceTop = p.Z + p.CalcHeight;
                 // RunUO takes a piece one above the line too; this shard doesn't (a line passing just
-                // under a roof, a stair or a block of stone is clear: 17 of 17, teleport_check).
+                // under a roof, a stair or a block of stone is clear: 16 of 16, teleport_check).
                 if (p.Z <= z && pieceTop >= z && !(atEnd && p.Z <= endTop && pieceTop >= endZ))
                     return true;
             }
