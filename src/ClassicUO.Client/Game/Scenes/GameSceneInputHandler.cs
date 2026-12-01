@@ -706,6 +706,12 @@ namespace ClassicUO.Game.Scenes
                                 obj = ov.Owner;
                             }
 
+                            // In Mani Ylem mod: a Teleport spot that can't be seen is clicked by its mark.
+                            if (_teleportTargets && TeleportTargets.Instance.Active)
+                            {
+                                obj = TeleportPick(out _) ?? obj;
+                            }
+
                             switch (obj)
                             {
                                 case Entity ent:

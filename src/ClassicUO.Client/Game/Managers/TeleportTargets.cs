@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using ClassicUO.Assets;
 using ClassicUO.Configuration;
@@ -32,7 +33,18 @@ namespace ClassicUO.Game.Managers
         private const uint FLOOD_MS = 2000;
         /// <summary>Reaches past the spell's range, so a short detour round a wall counts as a walk.</summary>
         private const int FLOOD_RADIUS = TeleportRules.RANGE + 8;
+        /// <summary>The search for a way up a building waits for the player to stand, then takes this much of a frame.</summary>
+        private const uint CLIMB_WAIT_MS = 150;
+        private const double CLIMB_MS = 1.5;
+        /// <summary>A place to climb from is worth showing this many steps off.</summary>
+        private const int CLIMB_STEPS = 24;
         private const int OUTCOME_MS = 3000;
+        /// <summary>Two standing heights nearer than this are one level: a stair and its foot.</summary>
+        private const int LEVEL = 6;
+        /// <summary>A walk this many steps longer than the straight one is as good as none for the shading.</summary>
+        private const float DETOUR_STEPS = 24f;
+        /// <summary>The cast is 1.1 s; past this with no cursor it has failed unseen.</summary>
+        private const uint CAST_MS = 1100, PREVIEW_MS = 1800;
         /// <summary>A 3rd circle cursor opens a second after the words; the rest is for a bad connection.</summary>
         private const uint CURSOR_AFTER_WORDS_MS = 4000;
         /// <summary>Spell.CastTimer: Target.BeginTimeout( 30 s ).</summary>
@@ -42,11 +54,13 @@ namespace ClassicUO.Game.Managers
 
         internal readonly struct Destination
         {
-            public Destination(GameObject obj, int z, int walk)
+            public Destination(GameObject obj, int z, int walk, float detour, bool building)
             {
                 Object = obj;
                 Z = z;
                 Walk = walk;
+                Detour = detour;
+                Building = building;
             }
 
             /// <summary>The object a click would target.</summary>
@@ -54,6 +68,10 @@ namespace ClassicUO.Game.Managers
             public readonly int Z;
             /// <summary>Steps on foot, or -1 where only the teleport gets there.</summary>
             public readonly int Walk;
+            /// <summary>How far round the walk goes: 0 straight there, 1 a long way about, or not on foot at all.</summary>
+            public readonly float Detour;
+            /// <summary>Up on a building, a roof or a wall or an upper floor, where no walk goes.</summary>
+            public readonly bool Building;
         }
 
         private sealed class Cell
@@ -79,10 +97,18 @@ namespace ClassicUO.Game.Managers
         private readonly Queue<(int x, int y, sbyte z, int steps)> _queue = new();
         private readonly HashSet<(int, int, int)> _seen = new();
         private readonly List<Destination> _destinations = new();
-        private readonly Dictionary<(int x, int y), int> _okZ = new();
+        /// <summary>Index into _destinations of each standing spot.</summary>
+        private readonly Dictionary<(int x, int y, int z), int> _spots = new();
+        /// <summary>The levels of a cell that can be teleported to; mostly one.</summary>
+        private readonly Dictionary<(int x, int y), List<(int z, bool only)>> _levels = new();
         private (int x, int y, int z, int map) _at;
         private uint _judgedAt, _floodedAt;
         private bool _valid;
+
+        private List<TeleportClimbs.Climb> _climbs = new();
+        private IEnumerator<bool> _climbSearch;
+        private uint _climbSearchAt;
+        private List<TeleportClimbs.Climb> _climbsFound;
 
         private uint _cursorCount, _openedAt, _wordsAt;
         private int _wordsSpell;
@@ -96,8 +122,24 @@ namespace ClassicUO.Game.Managers
 
         public IReadOnlyList<Destination> Destinations => _destinations;
 
-        /// <summary>The Teleport cursor is up and the overlay is on, so the flat range tint stands aside.</summary>
+        /// <summary>When the destinations, and the walk to them, were last worked out.</summary>
+        public uint JudgedAt => _judgedAt;
+        public uint FloodedAt => _floodedAt;
+
+        /// <summary>Buildings out of reach from here, and where to stand to get onto each.</summary>
+        public IReadOnlyList<TeleportClimbs.Climb> Climbs => _climbs;
+
+        /// <summary>The Teleport cursor is up and the overlay is on.</summary>
         public bool Active => _wasActive;
+
+        /// <summary>The words are said and the cursor is on its way: the overlay may be read already.</summary>
+        public bool Casting { get; private set; }
+
+        /// <summary>The overlay is drawn, so the flat range tint stands aside.</summary>
+        public bool Shown => Active || Casting;
+
+        /// <summary>How far the cast is along, 0 to 1.</summary>
+        public float CastProgress => Math.Clamp((Time.Ticks - _wordsAt) / (float)CAST_MS, 0f, 1f);
 
         /// <summary>Seconds the server has had the cursor open, as seen here.</summary>
         public float Age => (Time.Ticks - _openedAt) / 1000f;
@@ -151,14 +193,14 @@ namespace ClassicUO.Game.Managers
 
         /// <summary>
         /// How much of the cursor's life is left, 1 to 0. The server's timer is 30 s, looked at
-        /// every 5 (RunUO's FiveSeconds priority), so it goes somewhere in 30 to 35: measured 31.2
-        /// and 32.2 on 2026-11-30. 0 is "it may go any moment", not "gone".
+        /// every 5 (RunUO's FiveSeconds priority), so it goes somewhere in 30 to 35: measured 30.7
+        /// to 34.4 on 2026-11-30. 0 is "it may go any moment", not "gone".
         /// </summary>
         public float Remaining => RemainingAt(Age);
 
         internal static float RemainingAt(float age) => Math.Clamp(1f - age / CURSOR_SEC, 0f, 1f);
 
-        /// <summary>Once a frame, before the tiles are drawn. True while there is something to draw.</summary>
+        /// <summary>Once a frame, before anything is drawn. True while there is something to draw.</summary>
         public bool Update(World world)
         {
             // The cursor is followed even with the overlay off, or a stale one could be taken for Teleport's.
@@ -168,7 +210,7 @@ namespace ClassicUO.Game.Managers
 
             if (world?.Player == null || world.Map == null)
             {
-                _wasActive = false;
+                _wasActive = Casting = false;
                 _attempt.Set = false;
                 Clear();
                 return false;
@@ -179,16 +221,20 @@ namespace ClassicUO.Game.Managers
             else if (!active && _wasActive)
                 NoteAttempt();
             _wasActive = active;
+            Casting = !active && _wordsSpell == SPELL_ID && Time.Ticks - _wordsAt < PREVIEW_MS
+                && SpellVisualRangeManager.Instance.LastCastFailedTick < _wordsAt
+                && ProfileManager.CurrentProfile?.ShowTeleportTargets == true;
 
             WatchOutcome();
 
-            if (!active)
+            if (!active && !Casting)
             {
                 Clear();
                 return false;
             }
 
             var at = (world.Player.X, world.Player.Y, world.Player.Z, world.Map.Index);
+            bool moved = !_valid || at != _at;
 
             if (!_valid || at != _at)
             {
@@ -206,6 +252,10 @@ namespace ClassicUO.Game.Managers
                 Judge();
             }
 
+            if (moved)
+                _climbSearch = null;
+            SearchClimbs(moved);
+
             return true;
         }
 
@@ -217,11 +267,29 @@ namespace ClassicUO.Game.Managers
             _cells.Clear();
             _walk.Clear();
             _destinations.Clear();
-            _okZ.Clear();
+            _spots.Clear();
+            _levels.Clear();
+            _climbs.Clear();
+            _climbSearch = null;
         }
 
-        /// <summary>Whether x,y has a destination about level with z: no border is drawn between the two.</summary>
-        public bool HasNear(int x, int y, int z) => _okZ.TryGetValue((x, y), out int other) && Math.Abs(other - z) <= 6;
+        /// <summary>
+        /// Whether x,y has a destination about level with z and of the same kind (on foot too, or
+        /// by teleport only): no border is drawn between the two.
+        /// </summary>
+        public bool HasNear(int x, int y, int z, bool only)
+        {
+            if (_levels.TryGetValue((x, y), out List<(int z, bool only)> levels))
+            {
+                foreach ((int other, bool otherOnly) in levels)
+                {
+                    if (otherOnly == only && Math.Abs(other - z) <= LEVEL)
+                        return true;
+                }
+            }
+
+            return false;
+        }
 
         // ── Verdicts ────────────────────────────────────────────────────
 
@@ -231,7 +299,8 @@ namespace ClassicUO.Game.Managers
             _valid = true;
             _cells.Clear();
             _destinations.Clear();
-            _okZ.Clear();
+            _spots.Clear();
+            _levels.Clear();
 
             int px = _world.Player.X, py = _world.Player.Y;
 
@@ -244,8 +313,25 @@ namespace ClassicUO.Game.Managers
                         if (!Destined(obj, out int z, out _) || Verdict(obj) != TeleportVerdict.Ok)
                             continue;
 
-                        _destinations.Add(new Destination(obj, z, WalkSteps(x, y, z)));
-                        _okZ[(x, y)] = z;
+                        int walk = WalkSteps(x, y, z);
+                        int straight = Math.Abs(x - px) + Math.Abs(y - py);
+                        float detour = walk < 0 ? 1f : Math.Clamp((walk - straight) / DETOUR_STEPS, 0f, 1f);
+                        var spot = new Destination(obj, z, walk, detour, walk < 0 && OnBuilding(obj, z));
+
+                        // A floor, its carpet and the land may all stand at one height: the
+                        // topmost is the one seen, and the others would only tint it again.
+                        if (_spots.TryGetValue((x, y, z), out int index))
+                        {
+                            _destinations[index] = spot;
+                            continue;
+                        }
+
+                        _spots[(x, y, z)] = _destinations.Count;
+                        _destinations.Add(spot);
+
+                        if (!_levels.TryGetValue((x, y), out List<(int z, bool only)> levels))
+                            _levels[(x, y)] = levels = new List<(int z, bool only)>(1);
+                        levels.Add((z, walk < 0));
                     }
                 }
             }
@@ -258,7 +344,10 @@ namespace ClassicUO.Game.Managers
                 return TeleportVerdict.Blocked;
 
             PlayerMobile p = _world.Player;
-            return TeleportRules.Judge(this, p.X, p.Y, p.Z, obj.X, obj.Y, z, aim);
+            TeleportVerdict verdict = TeleportRules.Judge(this, p.X, p.Y, p.Z, obj.X, obj.Y, z, aim);
+
+            // A creature stands where it would put the caster, even when it has walked since its tile was read.
+            return obj is Mobile && verdict == TeleportVerdict.Ok ? TeleportVerdict.Blocked : verdict;
         }
 
         /// <summary>Where a click on the object would put the caster, and the height sight is drawn to.</summary>
@@ -278,7 +367,104 @@ namespace ClassicUO.Game.Managers
 
             z = piece.DestinationZ;
             aim = piece.AimZ;
-            return piece.Kind != TeleportPieceKind.Mobile;
+            return true;
+        }
+
+        // ── Buildings ───────────────────────────────────────────────────
+
+        /// <summary>
+        /// Standing at z on the object is standing up on a building: on its stone, not on the
+        /// ground, and a storey or so over it. Over a cave's or the void's land there is no telling.
+        /// </summary>
+        public bool OnBuilding(GameObject obj, int z) => obj is Static or Multi && High(obj.X, obj.Y, z);
+
+        private bool High(int x, int y, int z)
+        {
+            TeleportRules.AverageZ(this, x, y, out _, out int avg, out _);
+            return z >= avg + TeleportClimbs.STOREY && !TeleportRules.IsIgnoredLand(LandId(x, y));
+        }
+
+        /// <summary>Something of the building is overhead there: an upper floor, not a roof.</summary>
+        public bool UnderCover(int x, int y, int z)
+        {
+            foreach (TeleportPiece p in Pieces(x, y))
+            {
+                if (p.Kind == TeleportPieceKind.Static && p.Z >= z + TeleportRules.BODY && (p.Surface || p.StopsSight))
+                    return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>The search for a way up, a slice a frame: it looks from some hundreds of tiles at some hundreds.</summary>
+        private void SearchClimbs(bool moved)
+        {
+            if (moved)
+                _climbSearchAt = Time.Ticks + CLIMB_WAIT_MS;
+
+            if (_climbSearch == null)
+            {
+                if (_climbSearchAt == 0 || Time.Ticks < _climbSearchAt)
+                    return;
+                _climbSearchAt = 0;
+                _climbsFound = new List<TeleportClimbs.Climb>();
+                _climbSearch = FindClimbs(_climbsFound).GetEnumerator();
+            }
+
+            long end = Stopwatch.GetTimestamp() + (long)(CLIMB_MS * Stopwatch.Frequency / 1000);
+
+            do
+            {
+                if (_climbSearch.MoveNext())
+                    continue;
+                _climbs = _climbsFound;
+                _climbSearch = null;
+                return;
+            } while (Stopwatch.GetTimestamp() < end);
+        }
+
+        private IEnumerable<bool> FindClimbs(List<TeleportClimbs.Climb> found)
+        {
+            int px = _at.x, py = _at.y;
+            var spots = new List<TeleportSecrets.Spot>();
+            var stands = new List<TeleportClimbs.Stand>();
+
+            foreach (((int x, int y), List<(int z, int steps)> levels) in _walk)
+            {
+                foreach ((int z, int steps) in levels)
+                {
+                    if (steps > 0 && steps <= CLIMB_STEPS)
+                        stands.Add(new TeleportClimbs.Stand(x, y, z, steps));
+                }
+            }
+
+            stands.Sort((a, b) => a.Steps.CompareTo(b.Steps));
+            yield return true;
+
+            var aims = new List<int>();
+            var here = new HashSet<(int, int, int)>();
+
+            for (int x = px - FLOOD_RADIUS; x <= px + FLOOD_RADIUS; x++)
+            {
+                for (int y = py - FLOOD_RADIUS; y <= py + FLOOD_RADIUS; y++)
+                {
+                    for (GameObject obj = First(x, y); obj != null; obj = obj.TNext)
+                    {
+                        if (obj is not (Static or Multi) || !Destined(obj, out int z, out int aim) || !OnBuilding(obj, z)
+                            || !here.Add((x, y, z)) || WalkSteps(x, y, z) >= 0 || House(x, y) || !TeleportRules.CanFit(this, x, y, z))
+                            continue;
+
+                        // Already to be had from here: the patch it belongs to needs no hint.
+                        spots.Add(new TeleportSecrets.Spot(x, y, z, -1, _spots.ContainsKey((x, y, z)) ? 0f : 1f, false));
+                        aims.Add(aim);
+                    }
+                }
+
+                yield return true;
+            }
+
+            foreach (bool step in TeleportClimbs.Search(this, spots, aims, stands, found))
+                yield return step;
         }
 
         // ── The world, as the rules read it ─────────────────────────────
@@ -538,13 +724,26 @@ namespace ClassicUO.Game.Managers
 
         public void OnMessage(object sender, MessageEventArgs e)
         {
-            if (!_attempt.Set || string.IsNullOrEmpty(e.Text))
+            if (string.IsNullOrEmpty(e.Text))
+                return;
+
+            if (EndsCast(e.Text))
+                _wordsSpell = 0;
+
+            if (!_attempt.Set)
                 return;
 
             string outcome = OutcomeOf(e.Text);
             if (outcome != null)
                 Record(outcome, null);
         }
+
+        /// <summary>The shard says these in plain text as well as by cliloc, and only clilocs reach the cast tracking.</summary>
+        internal static bool EndsCast(string text) =>
+            text.StartsWith("The spell fizzles", StringComparison.OrdinalIgnoreCase)
+            || text.StartsWith("Your concentration is disturbed", StringComparison.OrdinalIgnoreCase)
+            || text.StartsWith("More reagents are needed", StringComparison.OrdinalIgnoreCase)
+            || text.StartsWith("Insufficient mana", StringComparison.OrdinalIgnoreCase);
 
         internal static string OutcomeOf(string text)
         {

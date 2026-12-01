@@ -151,7 +151,8 @@ namespace ClassicUO.Game.Managers
         /// <summary>
         /// Map.LineOfSight(Point3D, Point3D): the line walked in 3D unit steps from its lower
         /// end (by x, then y, then z), rounding half to even; a point is blocked by land whose
-        /// corners span it, or by a window or no-shoot piece that does. The end tile is exempt
+        /// corners span it (or begin just over it), or by a window or no-shoot piece that spans it.
+        /// The end tile is exempt
         /// from whatever the aim itself sits in.
         /// </summary>
         public static bool LineOfSight(ITeleportWorld w, int ox, int oy, int oz, int dx, int dy, int dz)
@@ -218,7 +219,9 @@ namespace ClassicUO.Game.Managers
                     continue;
 
                 int pieceTop = p.Z + p.CalcHeight;
-                if (p.Z <= top && pieceTop >= z && !(atEnd && p.Z <= endTop && pieceTop >= endZ))
+                // RunUO takes a piece one above the line too; this shard doesn't (a line passing just
+                // under a roof, a stair or a block of stone is clear: 17 of 17, teleport_check).
+                if (p.Z <= z && pieceTop >= z && !(atEnd && p.Z <= endTop && pieceTop >= endZ))
                     return true;
             }
 

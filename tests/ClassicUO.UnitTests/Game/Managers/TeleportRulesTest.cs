@@ -74,6 +74,22 @@ namespace ClassicUO.UnitTests.Game.Managers
         }
 
         [Fact]
+        public void RoofGrazedFromBelow_IsClear_AndOneReachedBlocks()
+        {
+            // Live: from (2837,802,0) a roof piece at 29 whose aim passes one under another at 29.
+            var w = new FakeWorld();
+            TeleportPiece roof = new(TeleportPieceKind.Static, 29, 3, false, false, false, true, false);
+            w.Add(100, 109, roof);
+            w.Add(100, 111, roof);
+
+            Assert.True(TeleportRules.LineOfSight(w, 100, 100, 14, 100, 111, 31));
+            Assert.Equal(TeleportVerdict.Blocked, Piece(w, 100, 111, roof));
+
+            w.Add(100, 109, new TeleportPiece(TeleportPieceKind.Static, 28, 3, false, false, false, true, false));
+            Assert.False(TeleportRules.LineOfSight(w, 100, 100, 14, 100, 111, 31));
+        }
+
+        [Fact]
         public void Fence_IsSeenAndTeleportedOver()
         {
             var w = new FakeWorld();
@@ -157,6 +173,21 @@ namespace ClassicUO.UnitTests.Game.Managers
             TeleportPiece loft = Floor(20);
             w.Add(102, 100, loft);
             Assert.True(TeleportRules.CanFit(w, 102, 100, loft.DestinationZ));
+        }
+
+        [Fact]
+        public void Creature_IsJudgedByRangeAndSightBeforeItsFooting()
+        {
+            // As a bull frog swimming under Papua's floor: "Target cannot be seen", not "blocked".
+            var frog = new TeleportPiece(TeleportPieceKind.Mobile, -40, 16, false, false, false, false, false);
+            var w = new FakeWorld();
+            w.Add(104, 100, frog);
+            Assert.Equal(TeleportVerdict.NoSight, Piece(w, 104, 100, frog));
+
+            var near = new TeleportPiece(TeleportPieceKind.Mobile, 0, 16, false, false, false, false, false);
+            w.Add(102, 100, near);
+            Assert.Equal(TeleportVerdict.Blocked, Piece(w, 102, 100, near));
+            Assert.Equal(TeleportVerdict.TooFar, Piece(w, 113, 100, near));
         }
 
         [Fact]
@@ -246,5 +277,46 @@ namespace ClassicUO.UnitTests.Game.Managers
         [InlineData("The spell fizzles.", null)]
         public void Outcome_IsReadFromTheMessage(string text, string expected) =>
             Assert.Equal(expected, TeleportTargets.OutcomeOf(text));
+
+        [Theory]
+        [InlineData("The spell fizzles.", true)]
+        [InlineData("Your concentration is disturbed, thus ruining thy spell.", true)]
+        [InlineData("Insufficient mana for this spell.", true)]
+        [InlineData("Target cannot be seen.", false)]
+        public void Cast_EndsOnTheShardsWords(string text, bool ends) =>
+            Assert.Equal(ends, TeleportTargets.EndsCast(text));
+
+        // ── Climbs ──────────────────────────────────────────────────────
+
+        private static List<TeleportClimbs.Climb> Climb(FakeWorld w, float detour, params TeleportClimbs.Stand[] stands)
+        {
+            var found = new List<TeleportClimbs.Climb>();
+            var spots = new[] { new TeleportSecrets.Spot(120, 100, 20, -1, detour, false) };
+
+            foreach (bool _ in TeleportClimbs.Search(w, spots, new[] { 21 }, stands, found)) { }
+
+            return found;
+        }
+
+        [Fact]
+        public void Climb_IsFromTheNearestTileThatSeesTheRoof()
+        {
+            var w = new FakeWorld();
+            w.Add(114, 100, Wall(0, 60));
+            var near = new TeleportClimbs.Stand(109, 100, 0, 9);
+            var blind = new TeleportClimbs.Stand(112, 100, 0, 12);
+            var seeing = new TeleportClimbs.Stand(112, 104, 0, 16);
+
+            TeleportClimbs.Climb c = Assert.Single(Climb(w, 1f, near, blind, seeing, new TeleportClimbs.Stand(116, 100, 0, 30)));
+            Assert.Equal(seeing, c.From);
+            Assert.Equal((120, 100, 20), (c.X, c.Y, c.Z));
+        }
+
+        [Fact]
+        public void Climb_IsNotSoughtForABuildingInReach_NorWithNowhereToStand()
+        {
+            Assert.Empty(Climb(new FakeWorld(), 0f, new TeleportClimbs.Stand(112, 104, 0, 16)));
+            Assert.Empty(Climb(new FakeWorld(), 1f));
+        }
     }
 }

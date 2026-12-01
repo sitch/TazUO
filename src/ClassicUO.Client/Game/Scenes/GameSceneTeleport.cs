@@ -13,20 +13,23 @@ namespace ClassicUO.Game.Scenes
     public partial class GameScene
     {
         private static readonly Color TeleportWalkable = new(0x2e, 0xe6, 0x5c);
+        private static readonly Color TeleportRound = new(0xc8, 0xe6, 0x2e);
         private static readonly Color TeleportOnly = new(0xff, 0xc8, 0x1e);
+        private static readonly Color TeleportBuilding = new(0x28, 0xd2, 0xff);
         private static readonly Color TeleportRefused = new(0xff, 0x32, 0x32);
 
         private const float TELEPORT_FILL = 0.34f;
         private const float TELEPORT_EDGE = 0.95f;
-        private const float TELEPORT_FADED = 0.3f;
+        private const float TELEPORT_FILL_FADED = 0.35f;
+        private const float TELEPORT_EDGE_FADED = 0.6f;
+        /// <summary>The gold is what the spell is for: a fuller fill than the green.</summary>
+        private const float TELEPORT_ONLY_FILL = 1.35f;
 
         // Over a floor or the land and its own clutter's base, under mobiles and anything a row nearer.
         private const float TELEPORT_DEPTH_LAND = RenderDepth.Land + 0.005f;
         private const float TELEPORT_DEPTH_SURFACE = RenderDepth.Surface + 0.005f;
 
-        private const ushort TELEPORT_HUE_GOOD = 68;
-        private const ushort TELEPORT_HUE_ONLY = 53;
-        private const ushort TELEPORT_HUE_BAD = 33;
+        private const ushort TELEPORT_HUE_TEXT = 1153;
 
         private bool _teleportTargets;
 
@@ -40,7 +43,8 @@ namespace ClassicUO.Game.Scenes
             if (!_teleportTargets)
                 return;
 
-            float life = TeleportLife();
+            TeleportStrength(out float fill, out float edge);
+            TeleportTargets t = TeleportTargets.Instance;
             batcher.SetStencil(DepthStencilState.DepthRead);
 
             foreach (TeleportTargets.Destination d in TeleportTargets.Instance.Destinations)
@@ -50,20 +54,20 @@ namespace ClassicUO.Game.Scenes
                 if (obj.IsDestroyed || !TeleportTileShown(obj))
                     continue;
 
-                Color color = d.Walk >= 0 ? TeleportWalkable : TeleportOnly;
+                bool only = d.Walk < 0;
+                Color color = TeleportShade(d);
                 float depth = obj.CalculateDepthZ() + (obj is Land ? TELEPORT_DEPTH_LAND : TELEPORT_DEPTH_SURFACE);
 
                 TeleportDiamond(obj, d.Z, out Vector2 pos, out UltimaBatcher2D.YOffsets off);
-                FillTeleportDiamond(batcher, pos, ref off, color, TELEPORT_FILL * life, depth);
+                FillTeleportDiamond(batcher, pos, ref off, color, only ? fill * TELEPORT_ONLY_FILL : fill, depth);
 
                 // The border of each patch, not a grid over it.
-                TeleportTargets t = TeleportTargets.Instance;
                 EdgeTeleportDiamond(
-                    batcher, pos, off, color, TELEPORT_EDGE * life, 2f, depth,
-                    !t.HasNear(obj.X, obj.Y - 1, d.Z),
-                    !t.HasNear(obj.X + 1, obj.Y, d.Z),
-                    !t.HasNear(obj.X, obj.Y + 1, d.Z),
-                    !t.HasNear(obj.X - 1, obj.Y, d.Z)
+                    batcher, pos, off, color, edge, 2f, depth,
+                    !t.HasNear(obj.X, obj.Y - 1, d.Z, only),
+                    !t.HasNear(obj.X + 1, obj.Y, d.Z, only),
+                    !t.HasNear(obj.X, obj.Y + 1, d.Z, only),
+                    !t.HasNear(obj.X - 1, obj.Y, d.Z, only)
                 );
             }
 
@@ -71,23 +75,42 @@ namespace ClassicUO.Game.Scenes
         }
 
         /// <summary>
-        /// The overlay's strength: full when the cursor opens, falling evenly to TELEPORT_FADED
-        /// at 30 s. From there the server takes the cursor back any moment, and it breathes.
+        /// The overlay's strength. It comes up with the cast, is full when the cursor opens, and
+        /// fades evenly over the 30 s the server promises: the fill most, the border never so far
+        /// that it can't be read. Past those 30 s the server may take the cursor back any moment,
+        /// and it breathes.
         /// </summary>
-        private static float TeleportLife()
+        private static void TeleportStrength(out float fill, out float edge)
         {
-            float left = TeleportTargets.Instance.Remaining;
+            TeleportTargets t = TeleportTargets.Instance;
 
-            if (left > 0f)
-                return TELEPORT_FADED + (1f - TELEPORT_FADED) * left;
+            if (!t.Active)
+            {
+                fill = TELEPORT_FILL * 0.5f * t.CastProgress;
+                edge = TELEPORT_EDGE * 0.6f * t.CastProgress;
+                return;
+            }
 
-            return TELEPORT_FADED * (0.75f + 0.5f * MathF.Abs(MathF.Sin(Time.Ticks / 160f)));
+            float left = t.Remaining;
+            float breath = left > 0f ? 1f : 0.7f + 0.3f * MathF.Sin(Time.Ticks / 200f);
+
+            fill = TELEPORT_FILL * (TELEPORT_FILL_FADED + (1f - TELEPORT_FILL_FADED) * left) * breath;
+            edge = TELEPORT_EDGE * (TELEPORT_EDGE_FADED + (1f - TELEPORT_EDGE_FADED) * left) * breath;
         }
 
-        /// <summary>The verdict under the mouse, over everything: the tile ringed, and in words what the server would say.</summary>
+        /// <summary>Green where a walk goes straight there, through lime the longer the way round, gold where there is none, cyan up on a building.</summary>
+        private static Color TeleportShade(in TeleportTargets.Destination d) =>
+            d.Building ? TeleportBuilding : d.Walk < 0 ? TeleportOnly : Color.Lerp(TeleportWalkable, TeleportRound, d.Detour);
+
+        /// <summary>The finds, then the verdict under the mouse, over everything: the tile ringed, and in words what the server would say.</summary>
         private void DrawTeleportHover(UltimaBatcher2D batcher)
         {
-            if (!_teleportTargets || !UIManager.IsMouseOverWorld || SelectedObject.Object is not GameObject obj || obj.IsDestroyed)
+            if (!_teleportTargets)
+                return;
+
+            DrawTeleportSecrets(batcher);
+
+            if (!UIManager.IsMouseOverWorld || TeleportPick(out TeleportSecret secret) is not { IsDestroyed: false } obj)
                 return;
             if (obj is not (Land or Static or Multi or Entity))
                 return;
@@ -100,32 +123,39 @@ namespace ClassicUO.Game.Scenes
             int range = Math.Max(Math.Abs(obj.X - _world.Player.X), Math.Abs(obj.Y - _world.Player.Y));
             int walk = targets.WalkSteps(obj.X, obj.Y, z);
             bool ok = verdict == TeleportVerdict.Ok;
-            Color color = !ok ? TeleportRefused : walk >= 0 ? TeleportWalkable : TeleportOnly;
-            ushort hue = !ok ? TELEPORT_HUE_BAD : walk >= 0 ? TELEPORT_HUE_GOOD : TELEPORT_HUE_ONLY;
+            Color color = !ok ? TeleportRefused : secret != TeleportSecret.None ? TeleportSecretShade(secret) : walk >= 0 ? TeleportWalkable : TeleportOnly;
+            string name = secret switch
+            {
+                TeleportSecret.Gap => "★ Through a gap",
+                TeleportSecret.Ledge => "★ Nook",
+                TeleportSecret.Hidden => "★ Out of sight",
+                TeleportSecret.Building => targets.UnderCover(obj.X, obj.Y, z) ? "★ Upstairs" : "★ On the building",
+                _ => walk < 0 ? "★ Teleport" : "Teleport",
+            };
             string text = verdict switch
             {
-                TeleportVerdict.Ok => walk >= 0 ? $"Teleport · {range}" : $"★ Teleport · {range}",
+                TeleportVerdict.Ok => walk > 2 * range + 6 ? $"{name} · {range} (walk {walk})" : $"{name} · {range}",
                 TeleportVerdict.TooFar => $"Too far · {range}",
                 TeleportVerdict.NoSight => "No line of sight",
                 TeleportVerdict.House => "House",
                 _ => "Blocked",
             };
 
-            float left = TeleportTargets.CURSOR_SEC - targets.Age;
-            text += left > 0 ? $" · {(int)MathF.Ceiling(left)}s" : " · fading";
-
             TeleportDiamond(obj, z, out Vector2 pos, out UltimaBatcher2D.YOffsets off);
             FillTeleportDiamond(batcher, pos, ref off, color, 0.3f, 0f);
             EdgeTeleportDiamond(batcher, pos, off, color, 1f, 2f, 0f, true, true, true, true);
 
-            RenderedText rt = HighlightLabel(text, hue);
+            RenderedText rt = HighlightLabel(text, TELEPORT_HUE_TEXT);
             int w = rt.Width + 6;
-            int h = rt.Height + 1;
+            int h = rt.Height + 3;
             int lx = (int)pos.X + 22 - (w >> 1);
             int ly = (int)pos.Y - off.Top - h - 8;
 
             batcher.Draw(SolidColorTextureCache.GetTexture(new Color(0x0d, 0x10, 0x17)), new Rectangle(lx, ly, w, h), new Vector3(0, 0, 0.8f));
-            batcher.Draw(SolidColorTextureCache.GetTexture(color), new Rectangle(lx, ly + h - 1, w, 1), new Vector3(0, 0, 1f));
+            // The time left, or the cast's progress, along the foot in the verdict's colour.
+            float span = targets.Active ? targets.Remaining : targets.CastProgress;
+            batcher.Draw(SolidColorTextureCache.GetTexture(color), new Rectangle(lx, ly + h - 2, w, 2), new Vector3(0, 0, 0.3f));
+            batcher.Draw(SolidColorTextureCache.GetTexture(color), new Rectangle(lx, ly + h - 2, Math.Max(2, (int)(w * span)), 2), new Vector3(0, 0, 1f));
             rt.Draw(batcher, lx + 3, ly, 1f);
         }
 
@@ -172,6 +202,9 @@ namespace ClassicUO.Game.Scenes
 
         private static void FillTeleportDiamond(UltimaBatcher2D batcher, Vector2 pos, ref UltimaBatcher2D.YOffsets off, Color color, float alpha, float depth)
         {
+            // Up a hair: the pixels on an upper edge show this tile's art (it is drawn over the one
+            // behind), so this tile's fill has to own them, or the depth test leaves a seam.
+            pos.Y -= 0.25f;
             Vector3 up = Vector3.UnitZ;
             batcher.DrawStretchedLand(
                 SolidColorTextureCache.GetTexture(color), pos, new Rectangle(0, 0, 1, 1),

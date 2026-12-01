@@ -1062,6 +1062,8 @@ namespace ClassicUO.Game.Scenes
             base.Update();
             SelfHealManager.Update();
             ScreenOverlayManager.Instance.Tick();
+            // In Mani Ylem mod: here, not while drawing, which a hidden window does not do.
+            _teleportTargets = TeleportTargets.Instance.Update(_world);
 
             if (_world.InGame)
                 _world.NameOverHeadManager.UpdateHeldHotkeys();
@@ -1544,8 +1546,6 @@ namespace ClassicUO.Game.Scenes
         private void DrawWorld(UltimaBatcher2D batcher, ref Matrix matrix)
         {
             BeginHighlightFrame();
-            // In Mani Ylem mod: before the tiles, whose range tint it replaces.
-            _teleportTargets = TeleportTargets.Instance.Update(_world);
 
             Profiler.EnterContext("WorldSelection");
             FillGameObjectList();
