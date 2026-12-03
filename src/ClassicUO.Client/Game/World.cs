@@ -557,6 +557,9 @@ namespace ClassicUO.Game
                     }
                     else
                     {
+                        if (do_delete)
+                            AppraisalHighlights.NoticeMobile(this, mob);
+
                         if (mob.NotorietyFlag == NotorietyFlag.Ally)
                         {
                             WMapManager.AddOrUpdate

@@ -380,6 +380,33 @@ namespace ClassicUO.Game.Managers
         /// one's own pet, which walks the world with its owner, and not before its name
         /// has come, which the mark is called by.
         /// </summary>
+        /// <summary>
+        /// Every creature the client knows of, drawn or not: the world sends 18 tiles
+        /// round the player and the game window shows less, so a rare marked only when
+        /// drawn was missed past the window's edge (an arctic wolf 16 tiles north of a
+        /// tamer, 2026-12-03). Called from <see cref="World.Update"/> every 50 ms; a
+        /// creature is weighed again only when its name, body or hue changes.
+        /// </summary>
+        public static void NoticeMobile(World world, Mobile mobile)
+        {
+            if (!ItemAppraisal.Enabled || mobile is PlayerMobile || mobile.IsDestroyed
+                || string.IsNullOrEmpty(mobile.Name) || _rareMarked.Contains(mobile.Serial))
+                return;
+            int key = HashCode.Combine(mobile.Name, mobile.Graphic, mobile.Hue);
+            if (_rareChecked.TryGetValue(mobile.Serial, out int was) && was == key)
+                return;
+            if (_rareChecked.Count > 4096)
+                _rareChecked.Clear();
+            _rareChecked[mobile.Serial] = key;
+            if (!AppraisalPalette.AnyMobileRules)
+                return;
+            if (AppraisalPalette.MatchMobile(mobile.Name, mobile.Graphic, mobile.Hue, out HighlightGrade grade, out _)
+                && grade > HighlightGrade.Trace)
+                MarkRare(world, mobile);
+        }
+
+        private static readonly Dictionary<uint, int> _rareChecked = new Dictionary<uint, int>();
+
         private static void MarkRare(World world, Mobile mobile)
         {
             if (string.IsNullOrEmpty(mobile.Name) || mobile.IsRenamable || _rareMarked.Contains(mobile.Serial))
