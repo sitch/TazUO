@@ -5315,6 +5315,7 @@ namespace ClassicUO.LegionScripting
         /// API.ShowBlockGrid(True)          # white, 8x8, 24 tiles around you
         /// API.ShowBlockGrid(True, 1153, 4, 24, 1, 3)   # RunUO's 4x3 lumber banks
         /// API.ShowBlockGrid(False)
+        /// API.ShowBlockGrid(True, 88, 5, 24, 1, 0, 1, 1)   # a second grid, 5x5, dashed, over the first
         /// ```
         /// </summary>
         /// <param name="show">True to draw the grid, False to hide it (countdowns still draw)</param>
@@ -5323,9 +5324,11 @@ namespace ClassicUO.LegionScripting
         /// <param name="radius">How far from the player to draw, in tiles</param>
         /// <param name="thickness">Line width in pixels</param>
         /// <param name="sizeY">Block height in tiles; 0 for the same as size</param>
-        public void ShowBlockGrid(bool show, ushort hue = 1153, int size = 8, int radius = 24, int thickness = 1, int sizeY = 0) => OnMain(() =>
+        /// <param name="layer">0 the bank grid (the countdowns' blocks), 1 a second grid drawn with it</param>
+        /// <param name="dash">Tiles on, then off, along each line; 0 for a solid line</param>
+        public void ShowBlockGrid(bool show, ushort hue = 1153, int size = 8, int radius = 24, int thickness = 1, int sizeY = 0, int layer = 0, int dash = 0) => OnMain(() =>
         {
-            BlockGridManager.Instance.SetGrid(show, hue, size, radius, thickness, sizeY);
+            BlockGridManager.Instance.SetGrid(show, hue, size, radius, thickness, sizeY, layer, dash);
         });
 
         /// <summary>

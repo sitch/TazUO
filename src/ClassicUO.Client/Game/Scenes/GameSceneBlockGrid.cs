@@ -29,54 +29,84 @@ namespace ClassicUO.Game.Scenes
         {
             BlockGridManager grid = BlockGridManager.Instance;
 
-            if ((!grid.Show && grid.Timers.Count == 0) || _world.Player == null || _world.Map == null)
+            if ((!grid.AnyShown && grid.Timers.Count == 0) || _world.Player == null || _world.Map == null)
             {
                 return;
             }
 
-            int size = grid.Size;
-            int sizeY = grid.SizeY;
             int px = _world.Player.X;
             int py = _world.Player.Y;
+
+            for (int i = BlockGridManager.LAYERS - 1; i >= 0; i--)
+            {
+                BlockGridManager.Layer layer = grid.Layers[i];
+
+                if (layer.Show)
+                {
+                    DrawGridLines(batcher, layer, px, py);
+                }
+            }
+
             int x0 = px - grid.Radius;
             int x1 = px + grid.Radius;
             int y0 = py - grid.Radius;
             int y1 = py + grid.Radius;
 
-            if (grid.Show)
+            DrawBlockTimers(batcher, grid, x0, x1, y0, y1);
+        }
+
+        /// <summary>
+        /// One layer's lines within its radius of the player. Lines of constant x (between tiles
+        /// x-1 and x) are a run of corner-to-corner segments down the y axis; then the same across.
+        /// A dashed layer skips every other run of <see cref="BlockGridManager.Layer.Dash"/>
+        /// segments, counted from the world's origin so the dashes stay put as the player walks.
+        /// </summary>
+        private void DrawGridLines(UltimaBatcher2D batcher, BlockGridManager.Layer layer, int px, int py)
+        {
+            int size = layer.Size;
+            int sizeY = layer.SizeY;
+            int dash = layer.Dash;
+            int x0 = px - layer.Radius;
+            int x1 = px + layer.Radius;
+            int y0 = py - layer.Radius;
+            int y1 = py + layer.Radius;
+            Texture2D white = SolidColorTextureCache.GetTexture(Color.White);
+            Vector3 hue = ShaderHueTranslator.GetHueVector(layer.Hue, false, 0.85f);
+            float stroke = layer.Thickness;
+
+            for (int x = FirstLine(x0, size); x <= x1 + 1; x += size)
             {
-                Texture2D white = SolidColorTextureCache.GetTexture(Color.White);
-                Vector3 hue = ShaderHueTranslator.GetHueVector(grid.Hue, false, 0.85f);
-                float stroke = grid.Thickness;
+                Vector2 a = CornerToScreen(x, y0);
 
-                // Lines of constant x (between tiles x-1 and x), each a run of corner-to-corner
-                // segments down the y axis; then the same across.
-                for (int x = FirstLine(x0, size); x <= x1 + 1; x += size)
+                for (int y = y0 + 1; y <= y1 + 1; y++)
                 {
-                    Vector2 a = CornerToScreen(x, y0);
+                    Vector2 b = CornerToScreen(x, y);
 
-                    for (int y = y0 + 1; y <= y1 + 1; y++)
+                    if (dash == 0 || ((y - 1) / dash & 1) == 0)
                     {
-                        Vector2 b = CornerToScreen(x, y);
                         batcher.DrawLine(white, a, b, hue, stroke, 0f);
-                        a = b;
                     }
-                }
 
-                for (int y = FirstLine(y0, sizeY); y <= y1 + 1; y += sizeY)
-                {
-                    Vector2 a = CornerToScreen(x0, y);
-
-                    for (int x = x0 + 1; x <= x1 + 1; x++)
-                    {
-                        Vector2 b = CornerToScreen(x, y);
-                        batcher.DrawLine(white, a, b, hue, stroke, 0f);
-                        a = b;
-                    }
+                    a = b;
                 }
             }
 
-            DrawBlockTimers(batcher, grid, x0, x1, y0, y1);
+            for (int y = FirstLine(y0, sizeY); y <= y1 + 1; y += sizeY)
+            {
+                Vector2 a = CornerToScreen(x0, y);
+
+                for (int x = x0 + 1; x <= x1 + 1; x++)
+                {
+                    Vector2 b = CornerToScreen(x, y);
+
+                    if (dash == 0 || ((x - 1) / dash & 1) == 0)
+                    {
+                        batcher.DrawLine(white, a, b, hue, stroke, 0f);
+                    }
+
+                    a = b;
+                }
+            }
         }
 
         private void DrawBlockTimers(UltimaBatcher2D batcher, BlockGridManager grid, int x0, int x1, int y0, int y1)

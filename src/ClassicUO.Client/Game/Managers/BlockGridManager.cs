@@ -27,27 +27,49 @@ namespace ClassicUO.Game.Managers
             }
         }
 
-        public bool Show { get; private set; }
-        public ushort Hue { get; private set; } = 1153;
-        public int Size { get; private set; } = 8;
+        /// <summary>One set of lines: the bank grid, or a second one beside it (a skill's 5x5 squares
+        /// against the 8x8 blocks), dashed so the two read apart where they cross.</summary>
+        internal sealed class Layer
+        {
+            public bool Show;
+            public ushort Hue = 1153;
+            public int Size = 8;
+            public int SizeY = 8;
+            public int Radius = 24;
+            public int Thickness = 1;
+            /// <summary>Tiles a dash runs and then a gap, along the line; 0 is a solid line.</summary>
+            public int Dash;
+        }
+
+        public const int LAYERS = 2;
+
+        /// <summary>Layer 0 is the bank grid, which the countdowns' blocks are counted on.</summary>
+        public readonly Layer[] Layers = { new Layer(), new Layer() };
+
+        public bool Show => Layers[0].Show;
+        public bool AnyShown => Layers[0].Show || Layers[1].Show;
+        public ushort Hue => Layers[0].Hue;
+        public int Size => Layers[0].Size;
         /// <summary>Block height in tiles; <see cref="Size"/> is its width (RunUO's lumber banks are 4x3).</summary>
-        public int SizeY { get; private set; } = 8;
-        public int Radius { get; private set; } = 24;
-        public int Thickness { get; private set; } = 1;
+        public int SizeY => Layers[0].SizeY;
+        public int Radius => Layers[0].Radius;
+        public int Thickness => Layers[0].Thickness;
 
         /// <summary>(map, block x, block y) → when the bank is back, in <see cref="Time.Ticks"/>.</summary>
         public readonly Dictionary<(int map, int bx, int by), Timer> Timers = new();
 
         private BlockGridManager() { }
 
-        public void SetGrid(bool show, ushort hue, int size, int radius, int thickness, int sizeY = 0)
+        public void SetGrid(bool show, ushort hue, int size, int radius, int thickness, int sizeY = 0, int layer = 0, int dash = 0)
         {
-            Show = show;
-            Hue = hue;
-            Size = size < 1 ? 8 : size;
-            SizeY = sizeY < 1 ? Size : sizeY;
-            Radius = radius < 1 ? 24 : radius;
-            Thickness = thickness < 1 ? 1 : thickness;
+            Layer l = Layers[layer < 0 || layer >= LAYERS ? 0 : layer];
+            l.Show = show;
+            l.Hue = hue;
+            l.Size = size < 1 ? 8 : size;
+            l.SizeY = sizeY < 1 ? l.Size : sizeY;
+            l.Radius = radius < 1 ? 24 : radius;
+            l.Thickness = thickness < 1 ? 1 : thickness;
+            l.Dash = dash < 0 ? 0 : dash;
         }
 
         public void SetTimer(int map, int bx, int by, double seconds, ushort hue)
