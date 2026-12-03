@@ -68,6 +68,20 @@ namespace ClassicUO.Game.Managers
             return Outcome.New;
         }
 
+        /// <summary>
+        /// Whether the file holds a mark named <paramref name="name"/> within
+        /// <paramref name="range"/> tiles of x,y on the map: a creature wanders round
+        /// its spawner, so one mark stands for the spot.
+        /// </summary>
+        public static bool HasNear(string file, string name, int x, int y, int map, int range)
+        {
+            foreach (Mark m in Load(file).Values)
+                if (m.Map == map && Math.Max(Math.Abs(m.X - x), Math.Abs(m.Y - y)) <= range
+                    && m.Name.StartsWith(name, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            return false;
+        }
+
         /// <summary>Whether the file already holds a mark at x,y on the map.</summary>
         public static bool Has(string file, int x, int y, int map) => Load(file).ContainsKey((x, y, map));
 

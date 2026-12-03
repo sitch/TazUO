@@ -53,6 +53,16 @@ namespace ClassicUO.Game.Managers
         public const string LANDMARKS_FILE = "in_mani_ylem_landmarks.csv";
         /// <summary>Silver, for the silver tree and its kind.</summary>
         private const string LANDMARK_COLOR = "#D8DCE8";
+        /// <summary>
+        /// World map markers for rare creatures (an arctic wolf, a black sheep): where
+        /// each was first seen, named with the day, since a rare is soon tamed or killed.
+        /// </summary>
+        public const string RARES_FILE = "in_mani_ylem_rare_creatures.csv";
+        /// <summary>Magenta: nothing else on the map wears it.</summary>
+        private const string RARE_COLOR = "#FF4FD8";
+        /// <summary>Tiles round a mark within which the same name is the same rare.</summary>
+        private const int RARE_MARK_RANGE = 24;
+        private static readonly HashSet<uint> _rareMarked = new();
 
         /// <summary>
         /// The look a ground item draws: its appraisal (never for a container, whose
@@ -360,8 +370,25 @@ namespace ClassicUO.Game.Managers
             {
                 look.Label = label ?? look.Name;
                 look.Chime = true;
+                MarkRare(world, mobile);
             }
             return true;
+        }
+
+        /// <summary>
+        /// A rare creature on the world map where it was first seen, once a session. Not
+        /// one's own pet, which walks the world with its owner, and not before its name
+        /// has come, which the mark is called by.
+        /// </summary>
+        private static void MarkRare(World world, Mobile mobile)
+        {
+            if (string.IsNullOrEmpty(mobile.Name) || mobile.IsRenamable || _rareMarked.Contains(mobile.Serial))
+                return;
+            _rareMarked.Add(mobile.Serial);
+            if (MapMarks.HasNear(RARES_FILE, mobile.Name, mobile.X, mobile.Y, world.MapIndex, RARE_MARK_RANGE))
+                return;
+            string name = mobile.Name + " " + DateTime.Now.ToString("yyyy-MM-dd");
+            MapMarks.Note(RARES_FILE, mobile.X, mobile.Y, world.MapIndex, name, RARE_COLOR, out _);
         }
 
         private static bool TryAppraisalLook(World world, Item item, out HighlightLook look)
