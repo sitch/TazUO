@@ -85,6 +85,9 @@ public class WorldMapGump : ResizableGump
     private string _zoneFilesSig = "";
     private long _nextZoneFilesCheck;
     private const long ZONE_FILES_CHECK_MS = 1000;
+    private string _markerFilesSig = "";
+    private long _nextMarkerFilesCheck;
+    private const long MARKER_FILES_CHECK_MS = 2000;
     private const float ZONE_FILL_ALPHA = 0.35f;
 
     private static Mobile following;
@@ -849,6 +852,7 @@ public class WorldMapGump : ResizableGump
             PurgeTtfTextBoxes();
 
         ReloadZonesIfChanged();
+        ReloadMarkersIfChanged();
 
         if (_isFullscreen)
         {
@@ -2008,7 +2012,50 @@ public class WorldMapGump : ResizableGump
         );
     }
 
-    private void LoadMarkers()
+    private static List<string> MarkerFilesOnDisk()
+    {
+        var opts = new EnumerationOptions { MatchCasing = MatchCasing.CaseInsensitive };
+        List<string> files = [UserMarkersFilePath];
+        foreach (string s in _mapFilesPath)
+        {
+            if (!Directory.Exists(s))
+                continue;
+
+            files.AddRange(Directory.GetFiles(s, "*.map", opts));
+            files.AddRange(Directory.GetFiles(s, "*.csv", opts));
+            files.AddRange(Directory.GetFiles(s, "*.xml", opts));
+        }
+
+        return files;
+    }
+
+    /// <summary>
+    /// Scripts append to their marker files as they play (a tamer's death, a house
+    /// met, a rare creature), often from another client, so the map re-reads the
+    /// marker files when one appears, goes, or changes on disk, quietly, rather than
+    /// waiting for "Reload markers" or a restart (live 2026-12-04: a death written
+    /// by Schiele's client never showed on the map open in the player's).
+    /// </summary>
+    private void ReloadMarkersIfChanged()
+    {
+        if (!_mapMarkersLoaded || Time.Ticks < _nextMarkerFilesCheck)
+            return;
+
+        _nextMarkerFilesCheck = Time.Ticks + MARKER_FILES_CHECK_MS;
+
+        string sig;
+        try { sig = ZoneFilesSignature(MarkerFilesOnDisk()); }
+        catch { return; }
+
+        if (sig == _markerFilesSig)
+            return;
+
+        LoadMarkers(true);
+    }
+
+    private void LoadMarkers() => LoadMarkers(false);
+
+    private void LoadMarkers(bool quiet)
     {
         if (!World.InGame)
             return;
@@ -2018,7 +2065,8 @@ public class WorldMapGump : ResizableGump
         // Also implicitly ignored hidden/system files
         var dirEnumOptions = new EnumerationOptions { MatchCasing = MatchCasing.CaseInsensitive };
 
-        GameActions.Print(World, TazLang.Get("loading_world_map_markers"), 0x2A);
+        if (!quiet)
+            GameActions.Print(World, TazLang.Get("loading_world_map_markers"), 0x2A);
 
         foreach (Texture2D t in _markerIcons.Values)
             if (t is { IsDisposed: false })
@@ -2095,7 +2143,11 @@ public class WorldMapGump : ResizableGump
 
         _mapMarkersLoaded = true;
 
-        GameActions.Print(World, string.Format(TazLang.Get("world_map_markers_loaded0"), count), 0x2A);
+        try { _markerFilesSig = ZoneFilesSignature(MarkerFilesOnDisk()); }
+        catch { _markerFilesSig = ""; }
+
+        if (!quiet)
+            GameActions.Print(World, string.Format(TazLang.Get("world_map_markers_loaded0"), count), 0x2A);
     }
 
     /// <summary>
