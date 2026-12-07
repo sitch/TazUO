@@ -4176,11 +4176,16 @@ public class WorldMapGump : ResizableGump
         Vector2 w = WorldMapOverlay.GumpToWorld(new Vector2(m.X, m.Y), _center, Zoom, _flipMap, new Vector2(x + width, y + height));
         double now = WorldMapOverlay.Now();
         var rows = new List<(Color Swatch, string Text, bool Title)>();
+        var seen = new HashSet<(string, string)>();
         int entries = 0;
 
         void Add(Color swatch, string label, string detail, string due)
         {
             if (entries >= HOVER_MAX || (string.IsNullOrEmpty(label) && string.IsNullOrEmpty(detail)))
+                return;
+
+            // One entry per thing: a field of glows under one label (a spawn site's) is one.
+            if (!seen.Add((label ?? "", detail ?? "")))
                 return;
 
             entries++;
