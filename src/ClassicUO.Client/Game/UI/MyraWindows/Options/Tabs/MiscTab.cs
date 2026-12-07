@@ -284,6 +284,18 @@ public static class MiscTab
                 new SearchMetadata("Show where Teleport can land", Keywords: ["teleport", "spell", "target"])
             ),
             Option.Checkbox(
+                "Hint at Teleport's hidden hops",
+                new Accessor<bool>(() => profile.ShowTeleportHints),
+                "With Magery and no cursor up, standing still marks the spots only a teleport reaches (a nook, a gap, out of sight, up on a building) with a faint star, and where to stand to climb a building with a faint arrow. Hover a star to read it. Casting shows the full overlay as before.",
+                new SearchMetadata("Hint at Teleport's hidden hops", Keywords: ["teleport", "spell", "hint", "star"])
+            ),
+            Option.Checkbox(
+                "Show dungeon traps",
+                new Accessor<bool>(() => profile.ShowDungeonTraps),
+                "Fills the tiles a dungeon trap or a harmful field hurts in red, rings the ground that springs it in amber, and labels it, through walls. Each trap goes on the world map once.",
+                new SearchMetadata("Show dungeon traps", Keywords: ["trap", "spike", "saw", "gas", "field", "dungeon"])
+            ),
+            Option.Checkbox(
                 "Highlight unpicked chests",
                 new Accessor<bool>(() => profile.HighlightUnpickedChests),
                 search: new SearchMetadata("Highlight unpicked chests", Keywords: ["chest", "lockpick", "outline"])

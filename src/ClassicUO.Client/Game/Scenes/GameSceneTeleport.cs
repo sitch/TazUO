@@ -40,7 +40,7 @@ namespace ClassicUO.Game.Scenes
         /// </summary>
         private void DrawTeleportTargets(UltimaBatcher2D batcher)
         {
-            if (!_teleportTargets)
+            if (!_teleportTargets || TeleportTargets.Instance.Hinting)
                 return;
 
             TeleportStrength(out float fill, out float edge);
@@ -107,6 +107,12 @@ namespace ClassicUO.Game.Scenes
         {
             if (!_teleportTargets)
                 return;
+
+            if (TeleportTargets.Instance.Hinting)
+            {
+                DrawTeleportHints(batcher);
+                return;
+            }
 
             DrawTeleportSecrets(batcher);
 

@@ -868,6 +868,10 @@ namespace ClassicUO.Configuration
         public bool UseShardSpellTimings { get; set => SetProperty(ref field, value); } = true;
         // Teleport's cursor colours the tiles the server would take, in place of the range tint.
         public bool ShowTeleportTargets { get; set => SetProperty(ref field, value); } = true;
+        // With no cursor up, a mage standing still sees Teleport's finds as faint stars.
+        public bool ShowTeleportHints { get; set => SetProperty(ref field, value); } = true;
+        // Dungeon traps and harmful fields: the tiles they hurt filled, the ground that springs them ringed.
+        public bool ShowDungeonTraps { get; set => SetProperty(ref field, value); } = true;
         // FNA calls SDL_DisableScreenSaver() on window creation and again on every
         // focus-gain and mouse-enter, which on Wayland becomes a D-Bus screensaver
         // inhibit, so the desktop never dims while the client is up. The usual

@@ -49,6 +49,13 @@ namespace ClassicUO.Game.Managers
         private const uint CURSOR_AFTER_WORDS_MS = 4000;
         /// <summary>Spell.CastTimer: Target.BeginTimeout( 30 s ).</summary>
         internal const float CURSOR_SEC = 30f;
+        /// <summary>Hints wait for the player to stand this long, so a walk costs nothing.</summary>
+        private const uint HINT_WAIT_MS = 600;
+        /// <summary>With no cursor the verdicts only drift with doors and people: judged this seldom.</summary>
+        private const uint HINT_REFRESH_MS = 1500;
+        /// <summary>Magery below this can't cast the 3rd circle often enough to want the hints.</summary>
+        private const float HINT_MAGERY = 30f;
+        private const int MAGERY = 25;
 
         public static TeleportTargets Instance { get; } = new();
 
@@ -138,6 +145,15 @@ namespace ClassicUO.Game.Managers
         /// <summary>The overlay is drawn, so the flat range tint stands aside.</summary>
         public bool Shown => Active || Casting;
 
+        /// <summary>
+        /// No cursor and no cast, but a mage stands still: the finds are worked out as for the
+        /// cursor and shown quietly (<see cref="Configuration.Profile.ShowTeleportHints"/>).
+        /// </summary>
+        public bool Hinting { get; private set; }
+
+        private (int x, int y, int z, int map) _standing;
+        private uint _standingSince;
+
         /// <summary>How far the cast is along, 0 to 1.</summary>
         public float CastProgress => Math.Clamp((Time.Ticks - _wordsAt) / (float)CAST_MS, 0f, 1f);
 
@@ -211,6 +227,7 @@ namespace ClassicUO.Game.Managers
             if (world?.Player == null || world.Map == null)
             {
                 _wasActive = Casting = false;
+                Hinting = false;
                 _attempt.Set = false;
                 Clear();
                 return false;
@@ -226,8 +243,9 @@ namespace ClassicUO.Game.Managers
                 && ProfileManager.CurrentProfile?.ShowTeleportTargets == true;
 
             WatchOutcome();
+            Hinting = !active && !Casting && Hints(world);
 
-            if (!active && !Casting)
+            if (!active && !Casting && !Hinting)
             {
                 Clear();
                 return false;
@@ -247,7 +265,7 @@ namespace ClassicUO.Game.Managers
                 Flood();
                 Judge();
             }
-            else if (Time.Ticks - _judgedAt > REFRESH_MS)
+            else if (Time.Ticks - _judgedAt > (Hinting ? HINT_REFRESH_MS : REFRESH_MS))
             {
                 Judge();
             }
@@ -257,6 +275,27 @@ namespace ClassicUO.Game.Managers
             SearchClimbs(moved);
 
             return true;
+        }
+
+        /// <summary>
+        /// Whether to hint: the option is on, the player could cast it (alive, Magery enough)
+        /// and has stood still a moment. A step clears them, so walking costs no flood.
+        /// </summary>
+        private bool Hints(World world)
+        {
+            PlayerMobile p = world.Player;
+            var at = (p.X, p.Y, p.Z, world.Map.Index);
+            if (at != _standing)
+            {
+                _standing = at;
+                _standingSince = Time.Ticks;
+            }
+
+            if (ProfileManager.CurrentProfile?.ShowTeleportHints != true || p.IsDead)
+                return false;
+            if (p.Skills == null || p.Skills.Length <= MAGERY || p.Skills[MAGERY].Value < HINT_MAGERY)
+                return false;
+            return Time.Ticks - _standingSince >= HINT_WAIT_MS;
         }
 
         private void Clear()

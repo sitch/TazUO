@@ -200,15 +200,87 @@ namespace ClassicUO.Game.Scenes
             DrawTeleportClimbs(batcher, edge, pulse);
         }
 
+        /// <summary>Stars with no cursor up: there to be noticed, not to shout.</summary>
+        private const float TELEPORT_HINT_ALPHA = 0.4f;
+
+        /// <summary>
+        /// In Mani Ylem mod: Teleport's finds with no cursor up (<see cref="TeleportTargets.Hinting"/>):
+        /// a faint star on each nook, gap, hidden spot and roof, and a faint arrow where to stand
+        /// to climb a building. No tiles are coloured. A star under the mouse comes up full and
+        /// says what it is and how far, so the hop can be planned before the spell is cast.
+        /// </summary>
+        private void DrawTeleportHints(UltimaBatcher2D batcher)
+        {
+            FindTeleportSecrets();
+            TeleportTargets t = TeleportTargets.Instance;
+            Point mouse = SelectedObject.TranslatedMousePositionByViewport;
+            bool overWorld = UIManager.IsMouseOverWorld;
+            int hovered = -1;
+
+            foreach (int i in _teleportStars)
+            {
+                if (i >= t.Destinations.Count || t.Destinations[i].Object.IsDestroyed)
+                    continue;
+
+                Rectangle box = TeleportStar(i);
+                bool over = overWorld && hovered < 0 && box.Contains(mouse);
+                if (over)
+                    hovered = i;
+                DrawTeleportBadge(batcher, box, "★", TeleportSecretShade(_teleportSecrets[i]), over ? 1f : TELEPORT_HINT_ALPHA, over ? 1f : TELEPORT_HINT_ALPHA);
+            }
+
+            foreach (TeleportClimbs.Climb c in t.Climbs)
+            {
+                Vector2 from = TeleportPoint(c.From.X, c.From.Y, c.From.Z), to = TeleportPoint(c.X, c.Y, c.Z);
+                var box = new Rectangle((int)from.X - 10, (int)from.Y - 9, 20, 18);
+                bool over = overWorld && box.Contains(mouse);
+                float a = over ? 1f : TELEPORT_HINT_ALPHA;
+                if (over)
+                {
+                    batcher.DrawLine(SolidColorTextureCache.GetTexture(TeleportBuilding), from, to,
+                        new Vector3(0, ShaderHueTranslator.SHADER_NONE, 0.8f), 2f, 0f);
+                    DrawTeleportBadge(batcher, new Rectangle((int)to.X - 10, (int)to.Y - 9, 20, 18), "★", TeleportBuilding, 1f, 1f);
+                    DrawTeleportHintText(batcher, box, $"↑ Stand here ({c.From.Steps} steps), then teleport up", TeleportBuilding);
+                }
+                DrawTeleportBadge(batcher, box, "↑", TeleportBuilding, a, a);
+            }
+
+            if (hovered < 0)
+                return;
+
+            TeleportTargets.Destination d = t.Destinations[hovered];
+            int range = Math.Max(Math.Abs(d.Object.X - _world.Player.X), Math.Abs(d.Object.Y - _world.Player.Y));
+            string name = _teleportSecrets[hovered] switch
+            {
+                TeleportSecret.Gap => "★ Through a gap",
+                TeleportSecret.Ledge => "★ Nook",
+                TeleportSecret.Hidden => "★ Out of sight",
+                TeleportSecret.Building => t.UnderCover(d.Object.X, d.Object.Y, d.Z) ? "★ Upstairs" : "★ On the building",
+                _ => "★ Teleport",
+            };
+            string text = d.Walk < 0 ? $"{name} · {range} · no walk" : $"{name} · {range} (walk {d.Walk})";
+            DrawTeleportHintText(batcher, TeleportStar(hovered), text, TeleportSecretShade(_teleportSecrets[hovered]));
+        }
+
+        private void DrawTeleportHintText(UltimaBatcher2D batcher, Rectangle box, string text, Color color)
+        {
+            RenderedText rt = HighlightLabel(text, TELEPORT_HUE_TEXT);
+            int w = rt.Width + 6, h = rt.Height + 3;
+            int lx = box.X + box.Width / 2 - (w >> 1), ly = box.Y - h - 4;
+            batcher.Draw(SolidColorTextureCache.GetTexture(new Color(0x0d, 0x10, 0x17)), new Rectangle(lx, ly, w, h), new Vector3(0, 0, 0.8f));
+            batcher.Draw(SolidColorTextureCache.GetTexture(color), new Rectangle(lx, ly + h - 2, w, 2), new Vector3(0, 0, 1f));
+            rt.Draw(batcher, lx + 3, ly, 1f);
+        }
+
         private static Color TeleportSecretShade(TeleportSecret secret) =>
             secret == TeleportSecret.Building ? TeleportBuilding : TeleportSecretColor;
 
-        private void DrawTeleportBadge(UltimaBatcher2D batcher, Rectangle box, string glyph, Color color, float alpha)
+        private void DrawTeleportBadge(UltimaBatcher2D batcher, Rectangle box, string glyph, Color color, float alpha, float whole = 1f)
         {
             batcher.Draw(SolidColorTextureCache.GetTexture(color), box, new Vector3(0, 0, alpha));
-            batcher.Draw(SolidColorTextureCache.GetTexture(new Color(0x0d, 0x10, 0x17)), new Rectangle(box.X + 1, box.Y + 1, box.Width - 2, box.Height - 2), new Vector3(0, 0, 0.85f));
+            batcher.Draw(SolidColorTextureCache.GetTexture(new Color(0x0d, 0x10, 0x17)), new Rectangle(box.X + 1, box.Y + 1, box.Width - 2, box.Height - 2), new Vector3(0, 0, 0.85f * whole));
             RenderedText rt = HighlightLabel(glyph, TELEPORT_HUE_TEXT);
-            rt.Draw(batcher, box.X + (box.Width - rt.Width) / 2, box.Y + (box.Height - rt.Height) / 2, 1f);
+            rt.Draw(batcher, box.X + (box.Width - rt.Width) / 2, box.Y + (box.Height - rt.Height) / 2, whole);
         }
 
         /// <summary>The buildings out of reach from here: where to stand, ringed, and a line from there to where it leads.</summary>

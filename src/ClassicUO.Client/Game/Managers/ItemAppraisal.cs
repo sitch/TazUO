@@ -290,6 +290,7 @@ namespace ClassicUO.Game.Managers
             _cache.Clear();
             LockedDownLabels.Clear();
             SecretPassages.Clear();
+            DungeonTraps.Clear();
         }
 
         public static Result Appraise(World world, uint serial)

@@ -1064,6 +1064,7 @@ namespace ClassicUO.Game.Scenes
             ScreenOverlayManager.Instance.Tick();
             // In Mani Ylem mod: here, not while drawing, which a hidden window does not do.
             _teleportTargets = TeleportTargets.Instance.Update(_world);
+            DungeonTraps.Update(_world, ProfileManager.CurrentProfile?.ShowDungeonTraps == true);
 
             if (_world.InGame)
                 _world.NameOverHeadManager.UpdateHeldHotkeys();
@@ -1442,6 +1443,7 @@ namespace ClassicUO.Game.Scenes
             batcher.Begin(null, Camera.ViewTransformMatrix);
             DrawBlockGrid(batcher);
             DrawHighlightLabels(batcher);
+            DrawTrapLabels(batcher);
             DrawTeleportHover(batcher);
             batcher.End();
 
@@ -1587,7 +1589,8 @@ namespace ClassicUO.Game.Scenes
             DrawHighlightXray(batcher);
             DrawCulledHighlights(batcher);
 
-            // In Mani Ylem mod: where the Teleport cursor may land.
+            // In Mani Ylem mod: what a dungeon trap hurts, then where the Teleport cursor may land.
+            DrawTrapTiles(batcher);
             DrawTeleportTargets(batcher);
 
             batcher.SetStencil(null);
