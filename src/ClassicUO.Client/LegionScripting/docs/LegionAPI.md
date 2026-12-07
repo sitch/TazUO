@@ -4136,7 +4136,7 @@ Mark a tile with a specific hue.
 ---
 
 ### ShowBlockGrid
-`(show, hue, size, radius, thickness, sizeY)`
+`(show, hue, size, radius, thickness, sizeY, layer, dash)`
 In Mani Ylem mod: draw fine lines on the boundaries of the server's resource banks
 (8x8 blocks of the map for ore and fish, 4x3 for wood), following the land's slope, within `radius` tiles of the player.
 Over a cave, where the rock overhead is not drawn, the lines lie at the player's height.
@@ -4147,6 +4147,7 @@ Over a cave, where the rock overhead is not drawn, the lines lie at the player's
 API.ShowBlockGrid(True)          # white, 8x8, 24 tiles around you
 API.ShowBlockGrid(True, 1153, 4, 24, 1, 3)   # RunUO's 4x3 lumber banks
 API.ShowBlockGrid(False)
+API.ShowBlockGrid(True, 88, 5, 24, 1, 0, 1, 1)   # a second grid, 5x5, dashed, over the first
 ```
 
 **Parameters:**
@@ -4159,6 +4160,8 @@ API.ShowBlockGrid(False)
 | `radius` | `int` | ✅ Yes | How far from the player to draw, in tiles |
 | `thickness` | `int` | ✅ Yes | Line width in pixels |
 | `sizeY` | `int` | ✅ Yes | Block height in tiles; 0 for the same as size |
+| `layer` | `int` | ✅ Yes | 0 the bank grid (the countdowns' blocks), 1 a second grid drawn with it |
+| `dash` | `int` | ✅ Yes | Tiles on, then off, along each line; 0 for a solid line |
 
 **Return Type:** `void` *(Does not return anything)*
 

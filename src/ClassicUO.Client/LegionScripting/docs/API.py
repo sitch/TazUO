@@ -4208,7 +4208,7 @@ def MarkTile(x: "int", y: "int", hue: "int", map: "int" = -1) -> None:
     """
     pass
 
-def ShowBlockGrid(show: "bool", hue: "int" = 1153, size: "int" = 8, radius: "int" = 24, thickness: "int" = 1, sizeY: "int" = 0) -> None:
+def ShowBlockGrid(show: "bool", hue: "int" = 1153, size: "int" = 8, radius: "int" = 24, thickness: "int" = 1, sizeY: "int" = 0, layer: "int" = 0, dash: "int" = 0) -> None:
     """
     In Mani Ylem mod: draw fine lines on the boundaries of the server's resource banks
     (8x8 blocks of the map for ore and fish, 4x3 for wood), following the land's slope, within `radius` tiles of the player.
@@ -4220,6 +4220,7 @@ def ShowBlockGrid(show: "bool", hue: "int" = 1153, size: "int" = 8, radius: "int
     API.ShowBlockGrid(True)          # white, 8x8, 24 tiles around you
     API.ShowBlockGrid(True, 1153, 4, 24, 1, 3)   # RunUO's 4x3 lumber banks
     API.ShowBlockGrid(False)
+    API.ShowBlockGrid(True, 88, 5, 24, 1, 0, 1, 1)   # a second grid, 5x5, dashed, over the first
     ```
     """
     pass
