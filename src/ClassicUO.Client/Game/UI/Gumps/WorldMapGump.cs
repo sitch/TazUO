@@ -46,6 +46,8 @@ public enum WorldMapDoubleClickAction
 [JsonSerializable(typeof(ZonesFileZoneData), GenerationMode = JsonSourceGenerationMode.Metadata)]
 [JsonSerializable(typeof(List<ZonesFileZoneData>), GenerationMode = JsonSourceGenerationMode.Metadata)]
 [JsonSerializable(typeof(List<int>), GenerationMode = JsonSourceGenerationMode.Metadata)]
+[JsonSerializable(typeof(ZonesFileGridData), GenerationMode = JsonSourceGenerationMode.Metadata)]
+[JsonSerializable(typeof(ZonesFileGlowData), GenerationMode = JsonSourceGenerationMode.Metadata)]
 sealed partial class ZonesJsonContext : JsonSerializerContext { }
 
 public class WorldMapGump : ResizableGump
@@ -1036,6 +1038,7 @@ public class WorldMapGump : ResizableGump
     {
         SaveSettings();
         World.WMapManager.SetEnable(false);
+        _zoneSets.Clear();
 
         Client.Game.UO.GameCursor.IsDraggingCursorForced = false;
 
@@ -1740,12 +1743,113 @@ public class WorldMapGump : ResizableGump
         public int? Dash { get; set; }
 
         public List<List<int>> Polygon { get; set; }
+
+        // Optional, shown under the Label when the zone is hovered; lines split on \n.
+        public string Detail { get; set; }
+
+        // Optional time (Unix seconds): the fill runs from Alpha at Since to AlphaTo at Due,
+        // so a script need not rewrite the file as a regrowing bank ages. From Due on, a
+        // zone with ReadyColor drops its fill and takes that outline: ready. Ring draws a
+        // clock in the zone's middle filling from Since to Due. DueLabel names Due on hover
+        // ("back in 12:05"; default "due").
+        public double? Since { get; set; }
+
+        public double? Due { get; set; }
+
+        public float? AlphaTo { get; set; }
+
+        public string ReadyColor { get; set; }
+
+        public string DueLabel { get; set; }
+
+        public bool? Ring { get; set; }
+
+        // Optional, 0..1: how sure the zone is. Below 1 its colours wash toward grey, so a
+        // guess reads paler than a measurement of the same thing.
+        public float? Sure { get; set; }
+
+        // Optional: drawn only while the map's zoom is within [MinZoom, MaxZoom].
+        public float? MinZoom { get; set; }
+
+        public float? MaxZoom { get; set; }
+    }
+
+    /// <summary>
+    /// A dense layer of equal cells, drawn as textures rather than one polygon a cell:
+    /// cell (cx, cy) covers world [Origin + c * Cell, + Cell). Cells are [cx, cy, palette
+    /// index, alpha (default 1)]. Smooth samples it bilinearly, so the cells read as a
+    /// continuous field (a heat map) rather than squares. Text keys "cx,cy" to a cell's
+    /// own hover line.
+    /// </summary>
+    public class ZonesFileGridData
+    {
+        public string Label { get; set; }
+
+        public string Detail { get; set; }
+
+        public List<int> Origin { get; set; }
+
+        public List<int> Cell { get; set; }
+
+        public bool? Smooth { get; set; }
+
+        public float? Alpha { get; set; }
+
+        public float? Sure { get; set; }
+
+        public List<string> Palette { get; set; }
+
+        public List<List<float>> Cells { get; set; }
+
+        public Dictionary<string, string> Text { get; set; }
+
+        public float? MinZoom { get; set; }
+
+        public float? MaxZoom { get; set; }
+    }
+
+    /// <summary>
+    /// A soft round gradient at (X, Y) of radius R tiles, full at the centre and gone at
+    /// the rim: a danger, which thins with distance rather than stopping at a line.
+    /// Overlapping glows deepen. Since, Due and AlphaTo fade it as zones fade.
+    /// </summary>
+    public class ZonesFileGlowData
+    {
+        public string Label { get; set; }
+
+        public string Detail { get; set; }
+
+        public float X { get; set; }
+
+        public float Y { get; set; }
+
+        public float R { get; set; }
+
+        public string Color { get; set; }
+
+        public float? Alpha { get; set; }
+
+        public float? AlphaTo { get; set; }
+
+        public double? Since { get; set; }
+
+        public double? Due { get; set; }
+
+        public string DueLabel { get; set; }
+
+        public float? Sure { get; set; }
+
+        public float? MinZoom { get; set; }
+
+        public float? MaxZoom { get; set; }
     }
 
     public class ZonesFile
     {
         public int MapIndex { get; set; }
         public List<ZonesFileZoneData> Zones { get; set; }
+        public List<ZonesFileGridData> Grids { get; set; }
+        public List<ZonesFileGlowData> Glows { get; set; }
     }
 
     private class Zone
@@ -1760,14 +1864,34 @@ public class WorldMapGump : ResizableGump
         public float LineWidth = 1f;
         public float LineAlpha = 1f;
         public int Dash;
+        public string Detail;
+        public double? Since;
+        public double? Due;
+        public float? AlphaTo;
+        public Color? ReadyColor;
+        public string DueLabel;
+        public bool Ring;
+        public float? MinZoom;
+        public float? MaxZoom;
 
         public Zone(ZonesFileZoneData data)
         {
             Label = data.Label;
-            Color = TryParseColor(data.Color, out Color c) ? c : Microsoft.Xna.Framework.Color.White;
+            Color = WorldMapOverlay.Desaturate(TryParseColor(data.Color, out Color c) ? c : Microsoft.Xna.Framework.Color.White, data.Sure);
             LineWidth = Math.Clamp(data.Width ?? 1f, 0f, 16f);
             LineAlpha = Math.Clamp(data.LineAlpha ?? 1f, 0f, 1f);
             Dash = Math.Max(0, data.Dash ?? 0);
+            Detail = data.Detail;
+            Since = data.Since;
+            Due = data.Due;
+            AlphaTo = data.AlphaTo.HasValue ? Math.Clamp(data.AlphaTo.Value, 0f, 1f) : null;
+            DueLabel = data.DueLabel;
+            Ring = data.Ring ?? false;
+            MinZoom = data.MinZoom;
+            MaxZoom = data.MaxZoom;
+
+            if (!string.IsNullOrEmpty(data.ReadyColor) && TryParseColor(data.ReadyColor, out Color ready))
+                ReadyColor = WorldMapOverlay.Desaturate(ready, data.Sure);
 
             Vertices = new List<Point>();
 
@@ -1792,7 +1916,7 @@ public class WorldMapGump : ResizableGump
 
             if (!string.IsNullOrEmpty(data.Fill) && TryParseColor(data.Fill, out Color fill))
             {
-                Fill = fill;
+                Fill = WorldMapOverlay.Desaturate(fill, data.Sure);
                 FillAlpha = Math.Clamp(data.Alpha ?? ZONE_FILL_ALPHA, 0f, 1f);
                 FillRects = FillRectangles(Vertices);
             }
@@ -1838,19 +1962,176 @@ public class WorldMapGump : ResizableGump
         }
     }
 
+    /// <summary>
+    /// A grid layer, held as 64-cell-square chunk textures built on first draw, each with a
+    /// one-texel apron of its neighbours so a smooth layer blends across chunk seams.
+    /// </summary>
+    private sealed class GridLayer : IDisposable
+    {
+        public const int CHUNK = 64;
+        private const int SIDE = CHUNK + 2;
+
+        public string Label;
+        public string Detail;
+        public int OriginX, OriginY, CellW, CellH;
+        public bool Smooth;
+        public float Alpha;
+        public float? MinZoom, MaxZoom;
+        public readonly Dictionary<Point, Color> Cells = new Dictionary<Point, Color>();
+        public readonly Dictionary<Point, Color> Raw = new Dictionary<Point, Color>();
+        public readonly Dictionary<Point, string> Text = new Dictionary<Point, string>();
+        public readonly HashSet<Point> ChunkKeys = new HashSet<Point>();
+        private readonly Dictionary<Point, Texture2D> _chunks = new Dictionary<Point, Texture2D>();
+
+        public GridLayer(ZonesFileGridData data)
+        {
+            Label = data.Label;
+            Detail = data.Detail;
+            OriginX = data.Origin is { Count: >= 2 } ? data.Origin[0] : 0;
+            OriginY = data.Origin is { Count: >= 2 } ? data.Origin[1] : 0;
+            CellW = Math.Max(1, data.Cell is { Count: >= 1 } ? data.Cell[0] : 1);
+            CellH = Math.Max(1, data.Cell is { Count: >= 2 } ? data.Cell[1] : CellW);
+            Smooth = data.Smooth ?? false;
+            Alpha = Math.Clamp(data.Alpha ?? 1f, 0f, 1f);
+            MinZoom = data.MinZoom;
+            MaxZoom = data.MaxZoom;
+
+            var palette = new List<Color>();
+            foreach (string name in data.Palette ?? new List<string>())
+                palette.Add(WorldMapOverlay.Desaturate(TryParseColor(name, out Color c) ? c : Microsoft.Xna.Framework.Color.White, data.Sure));
+
+            if (palette.Count == 0)
+                palette.Add(Microsoft.Xna.Framework.Color.White);
+
+            foreach (List<float> cell in data.Cells ?? new List<List<float>>())
+            {
+                if (cell == null || cell.Count < 2)
+                    continue;
+
+                var at = new Point((int)cell[0], (int)cell[1]);
+                int index = cell.Count > 2 ? Math.Clamp((int)cell[2], 0, palette.Count - 1) : 0;
+                float a = cell.Count > 3 ? cell[3] : 1f;
+                Raw[at] = palette[index];
+                Cells[at] = WorldMapOverlay.Premultiply(palette[index], a);
+                ChunkKeys.Add(new Point(WorldMapOverlay.FloorDiv(at.X, CHUNK), WorldMapOverlay.FloorDiv(at.Y, CHUNK)));
+            }
+
+            if (data.Text != null)
+            {
+                foreach (KeyValuePair<string, string> kv in data.Text)
+                {
+                    string[] xy = kv.Key.Split(',');
+                    if (xy.Length == 2 && int.TryParse(xy[0], out int cx) && int.TryParse(xy[1], out int cy))
+                        Text[new Point(cx, cy)] = kv.Value;
+                }
+            }
+        }
+
+        /// <summary>The world rectangle chunk <paramref name="key"/> covers.</summary>
+        public Rectangle ChunkWorld(Point key) =>
+            new Rectangle(OriginX + key.X * CHUNK * CellW, OriginY + key.Y * CHUNK * CellH, CHUNK * CellW, CHUNK * CellH);
+
+        /// <summary>The cell under world point (wx, wy), if the layer has one there.</summary>
+        public bool TryCell(float wx, float wy, out Point cell)
+        {
+            cell = new Point((int)Math.Floor((wx - OriginX) / CellW), (int)Math.Floor((wy - OriginY) / CellH));
+            return Cells.ContainsKey(cell);
+        }
+
+        public Texture2D Chunk(GraphicsDevice device, Point key)
+        {
+            if (_chunks.TryGetValue(key, out Texture2D tex) && !tex.IsDisposed)
+                return tex;
+
+            var data = new Color[SIDE * SIDE];
+            int bx = key.X * CHUNK - 1, by = key.Y * CHUNK - 1;
+
+            for (int ty = 0; ty < SIDE; ty++)
+            {
+                for (int tx = 0; tx < SIDE; tx++)
+                {
+                    if (Cells.TryGetValue(new Point(bx + tx, by + ty), out Color c))
+                        data[ty * SIDE + tx] = c;
+                }
+            }
+
+            tex = new Texture2D(device, SIDE, SIDE, false, SurfaceFormat.Color);
+            tex.SetData(data);
+            _chunks[key] = tex;
+            return tex;
+        }
+
+        public void Dispose()
+        {
+            foreach (Texture2D tex in _chunks.Values)
+                tex.Dispose();
+
+            _chunks.Clear();
+        }
+    }
+
+    private sealed class Glow
+    {
+        public string Label;
+        public string Detail;
+        public float X, Y, R;
+        public Color Color;
+        public float Alpha;
+        public float? AlphaTo;
+        public double? Since, Due;
+        public string DueLabel;
+        public float? MinZoom, MaxZoom;
+
+        public Glow(ZonesFileGlowData data)
+        {
+            Label = data.Label;
+            Detail = data.Detail;
+            X = data.X;
+            Y = data.Y;
+            R = Math.Max(0.5f, data.R);
+            Color = WorldMapOverlay.Desaturate(TryParseColor(data.Color, out Color c) ? c : Microsoft.Xna.Framework.Color.Red, data.Sure);
+            Alpha = Math.Clamp(data.Alpha ?? 0.5f, 0f, 1f);
+            AlphaTo = data.AlphaTo.HasValue ? Math.Clamp(data.AlphaTo.Value, 0f, 1f) : null;
+            Since = data.Since;
+            Due = data.Due;
+            DueLabel = data.DueLabel;
+            MinZoom = data.MinZoom;
+            MaxZoom = data.MaxZoom;
+        }
+
+        // The tile's middle: a glow at a spot is round that spot.
+        public float CX => X + 0.5f;
+        public float CY => Y + 0.5f;
+    }
+
     private class ZoneSet
     {
         public int MapIndex;
         public List<Zone> Zones = new List<Zone>();
+        public List<GridLayer> Grids = new List<GridLayer>();
+        public List<Glow> Glows = new List<Glow>();
         public bool Hidden = false;
         public string NiceFileName;
 
         public ZoneSet(ZonesFile zf, string filename, bool hidden)
         {
             MapIndex = zf.MapIndex;
-            foreach (ZonesFileZoneData data in zf.Zones)
+            foreach (ZonesFileZoneData data in zf.Zones ?? new List<ZonesFileZoneData>())
             {
-                Zones.Add(new Zone(data));
+                if (data?.Polygon != null)
+                    Zones.Add(new Zone(data));
+            }
+
+            foreach (ZonesFileGridData data in zf.Grids ?? new List<ZonesFileGridData>())
+            {
+                if (data != null)
+                    Grids.Add(new GridLayer(data));
+            }
+
+            foreach (ZonesFileGlowData data in zf.Glows ?? new List<ZonesFileGlowData>())
+            {
+                if (data != null)
+                    Glows.Add(new Glow(data));
             }
 
             Hidden = hidden;
@@ -1872,6 +2153,8 @@ public class WorldMapGump : ResizableGump
             try
             {
                 ZonesFile zf = System.Text.Json.JsonSerializer.Deserialize(File.ReadAllText(filename), ZonesJsonContext.Default.ZonesFile);
+                if (ZoneSetDict.TryGetValue(filename, out ZoneSet was))
+                    was.Grids.ForEach(g => g.Dispose());
                 ZoneSetDict[filename] = new ZoneSet(zf, filename, hidden);
                 if (!quiet)
                     GameActions.Print(world, string.Format(TazLang.Get("map_zone_file_loaded"), ZoneSetDict[filename].NiceFileName), 0x3A /* yellow green */);
@@ -1902,7 +2185,23 @@ public class WorldMapGump : ResizableGump
             }
         }
 
-        public void Clear() => ZoneSetDict.Clear();
+        /// <summary>The sets shown on map <paramref name="mapIndex"/>, in load order.</summary>
+        public IEnumerable<ZoneSet> Shown(int mapIndex)
+        {
+            foreach (ZoneSet set in ZoneSetDict.Values)
+            {
+                if (set.MapIndex == mapIndex && !set.Hidden)
+                    yield return set;
+            }
+        }
+
+        public void Clear()
+        {
+            foreach (ZoneSet set in ZoneSetDict.Values)
+                set.Grids.ForEach(g => g.Dispose());
+
+            ZoneSetDict.Clear();
+        }
     }
 
     private void LoadZones() => LoadZones(false);
@@ -2835,6 +3134,8 @@ public class WorldMapGump : ResizableGump
 
                 DrawNavDestination(batcher, gX, gY, halfWidth, halfHeight);
 
+                DrawOverlayHover(batcher, gX, gY, halfWidth, halfHeight);
+
                 batcher.ClipEnd();
             }
         }
@@ -2853,13 +3154,24 @@ public class WorldMapGump : ResizableGump
 
     private void DrawAll(UltimaBatcher2D batcher, Rectangle srcRect, int gX, int gY, int halfWidth, int halfHeight)
     {
+        double now = WorldMapOverlay.Now();
+
+        // Grids are washes, under everything; glows are dangers, over the zones.
+        foreach (ZoneSet set in _zoneSets.Shown(_map.Index))
+        {
+            foreach (GridLayer grid in set.Grids)
+                DrawGridLayer(batcher, grid, srcRect, gX, gY, halfWidth, halfHeight);
+        }
+
         foreach (Zone zone in _zoneSets.GetZonesForMapIndex(_map.Index))
         {
-            if (zone.BoundingRectangle.Intersects(srcRect))
+            if (zone.BoundingRectangle.Intersects(srcRect) && WorldMapOverlay.InZoom(Zoom, zone.MinZoom, zone.MaxZoom))
             {
-                DrawZone(batcher, zone, gX, gY, halfWidth, halfHeight, Zoom);
+                DrawZone(batcher, zone, gX, gY, halfWidth, halfHeight, Zoom, now);
             }
         }
+
+        DrawGlows(batcher, srcRect, gX, gY, halfWidth, halfHeight, now);
 
         if (_showMultis)
         {
@@ -3773,16 +4085,21 @@ public class WorldMapGump : ResizableGump
         int y,
         int width,
         int height,
-        float zoom
+        float zoom,
+        double now
     )
     {
-        if (zone.Fill.HasValue)
+        float progress = WorldMapOverlay.Progress(zone.Since, zone.Due, now);
+        bool ready = zone.ReadyColor.HasValue && zone.Due.HasValue && now >= zone.Due.Value;
+        float fillAlpha = WorldMapOverlay.AlphaAt(zone.FillAlpha, zone.AlphaTo, progress);
+
+        if (zone.Fill.HasValue && !ready && fillAlpha > 0f)
         {
             // A band drawn as a line as thick as the band is tall: the batcher's line
             // extends to the right of its direction, which is +y in world, and the map
             // only ever rotates, so the quad lands on the band at any zoom or flip.
             Texture2D fill = SolidColorTextureCache.GetTexture(zone.Fill.Value);
-            Vector3 fillHue = ShaderHueTranslator.GetHueVector(0, false, zone.FillAlpha);
+            Vector3 fillHue = ShaderHueTranslator.GetHueVector(0, false, fillAlpha);
 
             foreach (Rectangle r in zone.FillRects)
             {
@@ -3798,7 +4115,10 @@ public class WorldMapGump : ResizableGump
         }
 
         Vector3 hueVector = ShaderHueTranslator.GetHueVector(0, false, zone.LineAlpha);
-        Texture2D texture = SolidColorTextureCache.GetTexture(zone.Color);
+        Texture2D texture = SolidColorTextureCache.GetTexture(ready ? zone.ReadyColor.Value : zone.Color);
+
+        if (zone.Ring && progress >= 0f && progress < 1f)
+            DrawRing(batcher, zone, texture, progress, x, y, width, height, zoom);
 
         for (int i = 0, j = 1; i < zone.Vertices.Count; i++, j++)
         {
@@ -3830,6 +4150,280 @@ public class WorldMapGump : ResizableGump
                 batcher.DrawLine(texture, start + step * t, start + step * e, hueVector, zone.LineWidth, 0f);
             }
         }
+    }
+
+    // Overlays listed at most under the cursor: past this the box hides the map it explains.
+    private const int HOVER_MAX = 6;
+    private const int HOVER_PAD = 4;
+    private const int HOVER_SWATCH = 8;
+
+    /// <summary>
+    /// What the script-written overlays say about the ground under the cursor, topmost
+    /// first: each glow, zone and grid cell there, as its colour, its Label, its Detail and,
+    /// when timed, how long until it is due. The details live here, not on the map, so the
+    /// map can stay dense and still answer.
+    /// </summary>
+    private void DrawOverlayHover(UltimaBatcher2D batcher, int x, int y, int width, int height)
+    {
+        IGui over = UIManager.MouseOverControl;
+        if (over == null || !(ReferenceEquals(over, this) || ReferenceEquals(over.RootParent, this)))
+            return;
+
+        Point m = Mouse.Position;
+        if (m.X < x || m.Y < y || m.X >= x + 2 * width || m.Y >= y + 2 * height)
+            return;
+
+        Vector2 w = WorldMapOverlay.GumpToWorld(new Vector2(m.X, m.Y), _center, Zoom, _flipMap, new Vector2(x + width, y + height));
+        double now = WorldMapOverlay.Now();
+        var rows = new List<(Color Swatch, string Text, bool Title)>();
+        int entries = 0;
+
+        void Add(Color swatch, string label, string detail, string due)
+        {
+            if (entries >= HOVER_MAX || (string.IsNullOrEmpty(label) && string.IsNullOrEmpty(detail)))
+                return;
+
+            entries++;
+            rows.Add((swatch, string.IsNullOrEmpty(label) ? "-" : label, true));
+
+            if (!string.IsNullOrEmpty(detail))
+            {
+                foreach (string line in detail.Split('\n'))
+                    rows.Add((swatch, line, false));
+            }
+
+            if (due != null)
+                rows.Add((swatch, due, false));
+        }
+
+        List<ZoneSet> sets = _zoneSets.Shown(_map.Index).ToList();
+
+        for (int i = sets.Count - 1; i >= 0; i--)
+        {
+            foreach (Glow glow in sets[i].Glows)
+            {
+                float dx = w.X - glow.CX, dy = w.Y - glow.CY;
+                if (dx * dx + dy * dy <= glow.R * glow.R && WorldMapOverlay.InZoom(Zoom, glow.MinZoom, glow.MaxZoom))
+                    Add(glow.Color, glow.Label, glow.Detail, WorldMapOverlay.DueText(glow.DueLabel, glow.Due, now));
+            }
+        }
+
+        List<Zone> zones = _zoneSets.GetZonesForMapIndex(_map.Index).ToList();
+
+        for (int i = zones.Count - 1; i >= 0; i--)
+        {
+            Zone z = zones[i];
+            Rectangle b = z.BoundingRectangle;
+            if (w.X < b.X || w.Y < b.Y || w.X > b.Right || w.Y > b.Bottom
+                || !WorldMapOverlay.InZoom(Zoom, z.MinZoom, z.MaxZoom) || !WorldMapOverlay.Contains(z.Vertices, w.X, w.Y))
+                continue;
+
+            bool ready = z.ReadyColor.HasValue && z.Due.HasValue && now >= z.Due.Value;
+            Add(ready ? z.ReadyColor.Value : z.Fill ?? z.Color, z.Label, z.Detail, WorldMapOverlay.DueText(z.DueLabel, z.Due, now));
+        }
+
+        for (int i = sets.Count - 1; i >= 0; i--)
+        {
+            foreach (GridLayer grid in sets[i].Grids)
+            {
+                if (WorldMapOverlay.InZoom(Zoom, grid.MinZoom, grid.MaxZoom) && grid.TryCell(w.X, w.Y, out Point cell))
+                    Add(grid.Raw[cell], grid.Label, grid.Text.TryGetValue(cell, out string t) ? t : grid.Detail, null);
+            }
+        }
+
+        if (rows.Count == 0)
+            return;
+
+        float lineH = _markerFont.MeasureString("Ag").Y;
+        float boxW = 0f;
+
+        foreach ((Color _, string text, bool title) in rows)
+            boxW = Math.Max(boxW, _markerFont.MeasureString(text).X + HOVER_SWATCH + 4);
+
+        int bw = (int)boxW + 2 * HOVER_PAD;
+        int bh = (int)(rows.Count * lineH) + 2 * HOVER_PAD;
+        int bx = m.X + 16, by = m.Y + 16;
+
+        if (bx + bw > x + 2 * width)
+            bx = Math.Max(x, m.X - 16 - bw);
+
+        if (by + bh > y + 2 * height)
+            by = Math.Max(y, m.Y - 16 - bh);
+
+        batcher.Draw(SolidColorTextureCache.GetTexture(Color.Black), new Rectangle(bx, by, bw, bh), ShaderHueTranslator.GetHueVector(0, false, 0.8f));
+
+        Vector3 bright = ShaderHueTranslator.GetHueVector(0);
+        Vector3 dimmed = ShaderHueTranslator.GetHueVector(0, false, 0.7f);
+        float ty = by + HOVER_PAD;
+
+        foreach ((Color swatch, string text, bool title) in rows)
+        {
+            int tx = bx + HOVER_PAD + HOVER_SWATCH + 4;
+
+            if (title)
+            {
+                batcher.Draw
+                (
+                    SolidColorTextureCache.GetTexture(swatch),
+                    new Rectangle(bx + HOVER_PAD, (int)(ty + (lineH - HOVER_SWATCH) / 2), HOVER_SWATCH, HOVER_SWATCH),
+                    bright
+                );
+            }
+
+            batcher.DrawString(_markerFont, text, tx, (int)ty, title ? bright : dimmed);
+            ty += lineH;
+        }
+    }
+
+    // The ring's smallest radius on screen: below it a clock is a smudge, and the fill's
+    // fade still tells the time.
+    private const float RING_MIN_PX = 3f;
+    private const int RING_SEGMENTS = 32;
+
+    /// <summary>
+    /// A clock in the middle of a timed zone: a dim full circle in its outline's colour and,
+    /// over it, the arc from twelve o'clock clockwise to how far it is from Since to Due, in
+    /// the ReadyColor it is growing toward (else its own).
+    /// </summary>
+    private void DrawRing(UltimaBatcher2D batcher, Zone zone, Texture2D texture, float progress, int x, int y, int width, int height, float zoom)
+    {
+        Rectangle b = zone.BoundingRectangle;
+        float r = 0.38f * Math.Min(b.Width, b.Height) * zoom;
+        if (r < RING_MIN_PX)
+            return;
+
+        Vector2 c = WorldMapOverlay.WorldToGump(b.X + b.Width / 2f, b.Y + b.Height / 2f, _center, zoom, _flipMap, new Vector2(x + width, y + height));
+        float stroke = Math.Clamp(r / 4f, 1f, 3f);
+        Vector3 dim = ShaderHueTranslator.GetHueVector(0, false, 0.3f * zone.LineAlpha);
+        Vector3 lit = ShaderHueTranslator.GetHueVector(0, false, zone.LineAlpha);
+        float end = RING_SEGMENTS * progress;
+        Texture2D toward = zone.ReadyColor.HasValue ? SolidColorTextureCache.GetTexture(zone.ReadyColor.Value) : texture;
+
+        for (int i = 0; i < RING_SEGMENTS; i++)
+            batcher.DrawLine(texture, RingPoint(c, r, i), RingPoint(c, r, i + 1), dim, stroke, 0f);
+
+        for (int i = 0; i < end; i++)
+            batcher.DrawLine(toward, RingPoint(c, r, i), RingPoint(c, r, Math.Min(i + 1, end)), lit, stroke, 0f);
+    }
+
+    // A point on the ring, `step` segments clockwise from twelve o'clock.
+    private static Vector2 RingPoint(Vector2 c, float r, float step)
+    {
+        double a = -Math.PI / 2 + 2 * Math.PI * step / RING_SEGMENTS;
+        return new Vector2(c.X + r * (float)Math.Cos(a), c.Y + r * (float)Math.Sin(a));
+    }
+
+    /// <summary>
+    /// A grid layer's chunks in view, each one textured quad: thousands of cells cost what
+    /// a few sprites do. Smooth layers are sampled bilinearly, so they read as a field.
+    /// </summary>
+    private void DrawGridLayer(UltimaBatcher2D batcher, GridLayer grid, Rectangle srcRect, int x, int y, int width, int height)
+    {
+        if (!WorldMapOverlay.InZoom(Zoom, grid.MinZoom, grid.MaxZoom) || grid.Alpha <= 0f)
+            return;
+
+        var origin = new Vector2(x + width, y + height);
+        float rotation = _flipMap ? (float)(Math.PI / 4) : 0f;
+        var scale = new Vector2(grid.CellW * Zoom, grid.CellH * Zoom);
+        var src = new Rectangle(1, 1, GridLayer.CHUNK, GridLayer.CHUNK);
+        Vector3 hue = ShaderHueTranslator.GetHueVector(0, false, grid.Alpha);
+        bool sampled = false;
+
+        foreach (Point key in grid.ChunkKeys)
+        {
+            Rectangle world = grid.ChunkWorld(key);
+            if (!world.Intersects(srcRect))
+                continue;
+
+            if (grid.Smooth && !sampled)
+            {
+                batcher.SetSampler(SamplerState.LinearClamp);
+                sampled = true;
+            }
+
+            Texture2D tex = grid.Chunk(Client.Game.GraphicsDevice, key);
+            Vector2 at = WorldMapOverlay.WorldToGump(world.X, world.Y, _center, Zoom, _flipMap, origin);
+            batcher.Draw(tex, at, src, hue, rotation, Vector2.Zero, scale, SpriteEffects.None, 0f);
+        }
+
+        if (sampled)
+            batcher.SetSampler(null);
+    }
+
+    private const int GLOW_TEXTURE = 64;
+    private static readonly Dictionary<Color, Texture2D> _glowTextures = new Dictionary<Color, Texture2D>();
+
+    private static Texture2D GlowTexture(Color color)
+    {
+        if (_glowTextures.TryGetValue(color, out Texture2D tex) && !tex.IsDisposed)
+            return tex;
+
+        var data = new Color[GLOW_TEXTURE * GLOW_TEXTURE];
+        float half = GLOW_TEXTURE / 2f;
+
+        for (int j = 0; j < GLOW_TEXTURE; j++)
+        {
+            for (int i = 0; i < GLOW_TEXTURE; i++)
+            {
+                float dx = (i + 0.5f - half) / half, dy = (j + 0.5f - half) / half;
+                data[j * GLOW_TEXTURE + i] = WorldMapOverlay.Premultiply(color, WorldMapOverlay.GlowFalloff((float)Math.Sqrt(dx * dx + dy * dy)));
+            }
+        }
+
+        tex = new Texture2D(Client.Game.GraphicsDevice, GLOW_TEXTURE, GLOW_TEXTURE, false, SurfaceFormat.Color);
+        tex.SetData(data);
+        _glowTextures[color] = tex;
+        return tex;
+    }
+
+    // A glow keeps at least this radius on screen, so a danger never vanishes zoomed out.
+    private const float GLOW_MIN_PX = 3f;
+
+    private void DrawGlows(UltimaBatcher2D batcher, Rectangle srcRect, int x, int y, int width, int height, double now)
+    {
+        var origin = new Vector2(x + width, y + height);
+        bool sampled = false;
+
+        foreach (ZoneSet set in _zoneSets.Shown(_map.Index))
+        {
+            foreach (Glow glow in set.Glows)
+            {
+                if (!WorldMapOverlay.InZoom(Zoom, glow.MinZoom, glow.MaxZoom))
+                    continue;
+
+                int r = (int)Math.Ceiling(glow.R);
+                if (!srcRect.Intersects(new Rectangle((int)glow.X - r, (int)glow.Y - r, 2 * r + 1, 2 * r + 1)))
+                    continue;
+
+                float alpha = WorldMapOverlay.AlphaAt(glow.Alpha, glow.AlphaTo, WorldMapOverlay.Progress(glow.Since, glow.Due, now));
+                if (alpha <= 0f)
+                    continue;
+
+                if (!sampled)
+                {
+                    batcher.SetSampler(SamplerState.LinearClamp);
+                    sampled = true;
+                }
+
+                float px = Math.Max(GLOW_MIN_PX, glow.R * Zoom);
+                Vector2 c = WorldMapOverlay.WorldToGump(glow.CX, glow.CY, _center, Zoom, _flipMap, origin);
+                batcher.Draw
+                (
+                    GlowTexture(glow.Color),
+                    new Vector2(c.X - px, c.Y - px),
+                    new Rectangle(0, 0, GLOW_TEXTURE, GLOW_TEXTURE),
+                    ShaderHueTranslator.GetHueVector(0, false, alpha),
+                    0f,
+                    Vector2.Zero,
+                    new Vector2(2 * px / GLOW_TEXTURE),
+                    SpriteEffects.None,
+                    0f
+                );
+            }
+        }
+
+        if (sampled)
+            batcher.SetSampler(null);
     }
 
     private void DrawGrid
