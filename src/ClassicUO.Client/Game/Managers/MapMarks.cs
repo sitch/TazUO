@@ -82,6 +82,23 @@ namespace ClassicUO.Game.Managers
             return false;
         }
 
+        /// <summary>
+        /// The first mark whose name holds <paramref name="tag"/> (a map's serial,
+        /// "#4001ABCD"), for a mark that must be found again by what it stands for.
+        /// </summary>
+        public static bool FindTagged(string file, string tag, out int x, out int y, out int map, out string name)
+        {
+            foreach (Mark m in Load(file).Values)
+                if (m.Name.IndexOf(tag, StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    x = m.X; y = m.Y; map = m.Map; name = m.Name;
+                    return true;
+                }
+            x = y = map = 0;
+            name = null;
+            return false;
+        }
+
         /// <summary>Whether the file already holds a mark at x,y on the map.</summary>
         public static bool Has(string file, int x, int y, int map) => Load(file).ContainsKey((x, y, map));
 

@@ -231,17 +231,47 @@ namespace ClassicUO.Game.Managers
             ["unknown"] = new Color(0xB4, 0xA0, 0x82),
         };
 
+        // Treasure maps, one colour a level, RunUO's 0-6 from youthful to ingeniously
+        // drawn: cool and pale at the bottom, warm and bright at the top, so the deadly
+        // ones read across a full bag. A dug map (its tooltip says "completed by") goes
+        // the spent grey whatever its level; the level stays in its badge.
+        private static readonly Color[] DefaultTreasureLevels =
+        {
+            new Color(0xB8, 0xC4, 0xA8),   // 0 youthful    — pale sage
+            new Color(0x8C, 0xD0, 0x5A),   // 1 plainly     — green
+            new Color(0x4F, 0xC0, 0xD8),   // 2 expertly    — cyan
+            new Color(0x5B, 0x80, 0xFF),   // 3 adeptly     — blue
+            new Color(0xB3, 0x6B, 0xFF),   // 4 cleverly    — violet
+            new Color(0xFF, 0x6A, 0x50),   // 5 deviously   — red
+            new Color(0xFF, 0xD2, 0x3F),   // 6 ingeniously — gold
+        };
+        private static readonly Color DefaultTreasureUnknown = new Color(0xC8, 0xB8, 0x96);
+        private static readonly Color DefaultTreasureSpent = new Color(0x6E, 0x6A, 0x64);
+
+        // The facet a map is for ("for somewhere in Trammel"), a short bar on the
+        // slot's right edge.
+        private static readonly Dictionary<string, Color> DefaultTreasureFacets = new()
+        {
+            ["felucca"] = new Color(0xE0, 0x50, 0x3C),
+            ["trammel"] = new Color(0x5A, 0xA0, 0xFF),
+            ["ilshenar"] = new Color(0x6C, 0xCB, 0x5F),
+            ["malas"] = new Color(0xD0, 0xD0, 0xD8),
+            ["tokuno"] = new Color(0xE8, 0xA0, 0x40),
+        };
+
 
         // ── Highlight grades ─────────────────────────────────────────────────────────
         // How LOUD a collectible is, separate from what colour it is. A seed keeps its
         // own colour and a magic hat its bonus colour; the grade decides weight, alpha,
-        // pulse, label, chime and how far it shows through walls. Four steps because
-        // the crate next to Walter holds all four: a common Magical Wizard's Hat that
-        // should barely register, ordinary decor rares, magic clothing and jewelry, and
-        // the callouts (a common seed that grows a bonsai).
+        // pulse, label, chime and how far it shows through walls. Five steps: the crate
+        // next to Walter holds four of them, a common Magical Wizard's Hat that should
+        // barely register, ordinary decor rares, magic clothing and jewelry, and the
+        // callouts (a common seed that grows a bonsai); semi-rare sits between the hat
+        // and the decor rares, for the furs in Walter's pack (the player, 2026-12-07).
         private static readonly Dictionary<HighlightGrade, GradeStyle> DefaultGrades = new()
         {
             [HighlightGrade.Trace] = new GradeStyle(new Color(0xC9, 0xA2, 0xB4), 0.4f, 1, false, 946, 0, 0f, false),
+            [HighlightGrade.SemiRare] = new GradeStyle(new Color(0xE6, 0x9A, 0xBE), 0.75f, 1, false, 946, 0, 0.25f, false),
             [HighlightGrade.Rare] = new GradeStyle(new Color(0xFF, 0x6F, 0xA8), 1f, 1, false, 1166, 0, 0.45f, false),
             [HighlightGrade.Prized] = new GradeStyle(new Color(0xFF, 0x5C, 0xC8), 1f, 2, true, 1166, 0x055, 0.8f, false),
             [HighlightGrade.Callout] = new GradeStyle(new Color(0xFF, 0xE0, 0x7A), 1f, 2, true, 53, 0x1EB, 1f, true),
@@ -335,6 +365,11 @@ namespace ClassicUO.Game.Managers
         // and later RunUO's 0x0283, 0x0227 and 0x01C1.
         private static readonly HueSet LeatherHues = new(0x08AC, 0x0845, 0x0851, 0x0283, 0x0227, 0x01C1);
 
+        // From tiledata.mul: "bottles of wine" 0x09C4-0x09C6 (0x09C7 is one bottle, a
+        // drink), "furs" 0x11F4-0x11FB and "fur" 0x1F73-0x1F7A.
+        private static readonly HashSet<ushort> WineBottlesGraphics = Range(0x09C4, 0x09C6);
+        private static readonly HashSet<ushort> FurGraphics = Union(Range(0x11F4, 0x11FB), Range(0x1F73, 0x1F7A));
+
         // Collector rules, first match wins, ahead of every other grade source. A rule
         // graded None is a deliberate "not a collectible" and stops every other source.
         private static readonly RareRule[] DefaultRareRules =
@@ -383,6 +418,11 @@ namespace ClassicUO.Game.Managers
             // The black sheep's wool, the only black dye on the shard (2009 server
             // page). Ordinary wool is unhued, so any hue on wool art is the black.
             new RareRule(null, new HashSet<ushort> { 0x0DF8, 0x0DF9 }, null, HighlightGrade.Prized, "Black Wool", hued: true),
+            // The player's call on what Walter Goonsman carries (2026-12-07): the bottles
+            // of wine are rare, his two furs semi-rare. By art, so they show before the
+            // tooltip; the bottles dressing a house are locked down and stay unlit.
+            new RareRule(null, WineBottlesGraphics, null, HighlightGrade.Rare, null),
+            new RareRule(null, FurGraphics, null, HighlightGrade.SemiRare, null),
         };
 
         // Creatures worth a callout, first match wins. The 2009 server page: rare spawns
@@ -474,6 +514,13 @@ namespace ClassicUO.Game.Managers
             return set;
         }
 
+        private static HashSet<ushort> Union(HashSet<ushort> a, HashSet<ushort> b)
+        {
+            var set = new HashSet<ushort>(a);
+            set.UnionWith(b);
+            return set;
+        }
+
         // Containers whose whole contents count as rare: the large crate next to
         // Walter Goonsman. Containers inside are holders, not items, and are skipped.
         private static readonly Dictionary<uint, HighlightGrade> DefaultRareContainers = new()
@@ -486,6 +533,10 @@ namespace ClassicUO.Game.Managers
         private static Dictionary<string, Color> _slayers = new(DefaultSlayers);
         private static Dictionary<string, Color> _wands = new(DefaultWands, StringComparer.OrdinalIgnoreCase);
         private static Dictionary<string, Color> _kegs = new(DefaultKegs, StringComparer.OrdinalIgnoreCase);
+        private static Color[] _treasureLevels = (Color[])DefaultTreasureLevels.Clone();
+        private static Color _treasureUnknown = DefaultTreasureUnknown;
+        private static Color _treasureSpent = DefaultTreasureSpent;
+        private static Dictionary<string, Color> _treasureFacets = new(DefaultTreasureFacets, StringComparer.OrdinalIgnoreCase);
         private static Color _unidentified = DefaultUnidentified;
         private static Color _durabilityPip = DefaultDurabilityPip;
         private static Color _genericWand = DefaultGenericWand;
@@ -532,6 +583,22 @@ namespace ClassicUO.Game.Managers
         }
 
         public static Color Unidentified { get { MaybeReload(); return _unidentified; } }
+
+        /// <summary>A treasure map's border: its level's colour, or spent grey once dug.</summary>
+        public static Color TreasureMap(int level, bool completed)
+        {
+            MaybeReload();
+            if (completed) return _treasureSpent;
+            if (level < 0 || level >= _treasureLevels.Length) return _treasureUnknown;
+            return _treasureLevels[level];
+        }
+
+        public static bool TryTreasureFacet(string facet, out Color c)
+        {
+            MaybeReload();
+            c = default;
+            return facet != null && _treasureFacets.TryGetValue(facet, out c);
+        }
         public static Color DurabilityPip { get { MaybeReload(); return _durabilityPip; } }
         public static Color GenericWand { get { MaybeReload(); return _genericWand; } }
         public static Color ContainerOutline { get { MaybeReload(); return _containerOutline; } }
@@ -924,6 +991,23 @@ namespace ClassicUO.Game.Managers
             _wands = ReadMap(root, "wands", DefaultWands, StringComparer.OrdinalIgnoreCase);
             _kegs = ReadMap(root, "kegs", DefaultKegs, StringComparer.OrdinalIgnoreCase);
 
+            _treasureLevels = (Color[])DefaultTreasureLevels.Clone();
+            _treasureUnknown = DefaultTreasureUnknown;
+            _treasureSpent = DefaultTreasureSpent;
+            _treasureFacets = new(DefaultTreasureFacets, StringComparer.OrdinalIgnoreCase);
+            if (root.TryGetProperty("treasureMaps", out JsonElement tm) && tm.ValueKind == JsonValueKind.Object)
+            {
+                var levels = new List<Color>();
+                if (tm.TryGetProperty("levels", out JsonElement tl) && tl.ValueKind == JsonValueKind.Array)
+                    foreach (JsonElement e in tl.EnumerateArray())
+                        if (e.ValueKind == JsonValueKind.String && TryHex(e.GetString(), out Color lc)) levels.Add(lc);
+                if (levels.Count == DefaultTreasureLevels.Length)
+                    _treasureLevels = levels.ToArray();
+                _treasureUnknown = ReadColor(tm, "unknown", DefaultTreasureUnknown);
+                _treasureSpent = ReadColor(tm, "completed", DefaultTreasureSpent);
+                _treasureFacets = ReadMap(tm, "facets", DefaultTreasureFacets, StringComparer.OrdinalIgnoreCase);
+            }
+
             _grades = ReadGrades(root);
             _exceptional = ReadColor(root, "exceptional", DefaultExceptional);
 
@@ -1228,6 +1312,8 @@ namespace ClassicUO.Game.Managers
     {
         None = 0,
         Trace,
+        /// <summary>Above a trace, below a rare: worth keeping, not worth a shout (furs).</summary>
+        SemiRare,
         Rare,
         Prized,
         Callout,

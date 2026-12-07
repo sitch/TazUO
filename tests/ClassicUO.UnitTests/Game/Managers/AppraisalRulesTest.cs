@@ -270,5 +270,48 @@ namespace ClassicUO.UnitTests.Game.Managers
         {
             Assert.Equal(inside, TownZones.Inside(Xs, Ys, x + 0.5, y + 0.5));
         }
+
+        // ── Walter's pack (the player, 2026-12-07) ────────────────────────────────
+
+        [Theory]
+        [InlineData(0x09C4)]
+        [InlineData(0x09C5)]
+        [InlineData(0x09C6)]
+        public void Bottles_of_wine_are_rare(int graphic)
+        {
+            Assert.Equal(HighlightGrade.Rare, Graded("bottles of wine", (ushort)graphic, onGround: false).Grade);
+        }
+
+        [Fact]
+        public void A_bottle_of_wine_is_a_drink()
+        {
+            Assert.Equal(HighlightGrade.None, Graded("a bottle of Wine", 0x09C7, onGround: false).Grade);
+        }
+
+        [Fact]
+        public void Bottles_of_wine_locked_down_stay_unlit()
+        {
+            Assert.Equal(HighlightGrade.None, Graded("locked down\nbottles of wine", 0x09C5, isFixed: true).Grade);
+        }
+
+        [Theory]
+        [InlineData(0x11F4)]
+        [InlineData(0x11FB)]
+        [InlineData(0x1F73)]
+        [InlineData(0x1F7A)]
+        public void Furs_are_semi_rare(int graphic)
+        {
+            var r = Graded("furs", (ushort)graphic, onGround: false);
+
+            Assert.Equal(HighlightGrade.SemiRare, r.Grade);
+            Assert.True(r.Rare);
+        }
+
+        [Fact]
+        public void Semi_rare_sits_between_trace_and_rare()
+        {
+            Assert.True(HighlightGrade.SemiRare > HighlightGrade.Trace);
+            Assert.True(HighlightGrade.SemiRare < HighlightGrade.Rare);
+        }
     }
 }

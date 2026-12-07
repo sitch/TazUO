@@ -1271,6 +1271,20 @@ public class GridItem : Control
             DrawLevelBorder(batcher, itemCellBounds,
                 SolidColorTextureCache.GetTexture(appraisal.KegColor), borderHueVec, appraisal.KegLevel);
         }
+        else if (appraisal.TreasureMap && !appraisal.Rare && appraisal.Outline.HasValue)
+        {
+            // Treasure map: the colour is its level, the border fills like a keg as
+            // the map goes along (a third tattered, two thirds decoded, full once its
+            // chest's spot is known), a tattered one drawn faint; a dug one goes grey,
+            // full. The badge carries the level in figures, the right edge its facet.
+            var mapHueVec = borderHueVec;
+            if (appraisal.MapTattered && !appraisal.MapCompleted)
+                mapHueVec.Z = 0.6f;
+            DrawLevelBorder(batcher, itemCellBounds,
+                SolidColorTextureCache.GetTexture(appraisal.Outline.Value), mapHueVec, appraisal.MapProgress);
+            if (!appraisal.MapCompleted && AppraisalPalette.TryTreasureFacet(appraisal.MapFacet, out Color facet))
+                DrawEdgeBar(batcher, itemCellBounds, facet, false, true, borderHueVec);
+        }
         else
         {
             // Appraisal border: tier color for weapons/armor, type color for wands,

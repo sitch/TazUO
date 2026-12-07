@@ -176,7 +176,7 @@ namespace ClassicUO.Game.Managers
             public bool HasAnything =>
                 Kind != AppraisalKind.None || Unidentified || Exceptional
                 || DurabilityTier > 0 || Slayer != SlayerFamily.None || Rare
-                || SeedColor != null || Bonsai != null || BonusKey != null;
+                || SeedColor != null || Bonsai != null || BonusKey != null || TreasureMap;
 
             // ── Where the item is, stamped on every call (never cached) ──────────────
             public ushort Hue;
@@ -227,6 +227,28 @@ namespace ClassicUO.Game.Managers
             public float KegLevel;
 
             public Color KegColor => AppraisalPalette.Keg(KegPotion);
+
+            // ── Treasure maps ────────────────────────────────────────────────────────
+            public bool TreasureMap;
+            /// <summary>RunUO's level, 0 youthful to 6 ingeniously drawn; -1 when the name does not say.</summary>
+            public int MapLevel;
+            /// <summary>Still tattered: not decoded yet.</summary>
+            public bool MapTattered;
+            /// <summary>"completed by …": the chest has been dug.</summary>
+            public bool MapCompleted;
+            /// <summary>"for somewhere in Felucca" → "felucca"; null when unsaid.</summary>
+            public string MapFacet;
+            /// <summary>Its chest's spot is known (the map was opened and pinned); stamped, never cached.</summary>
+            public bool MapLocated;
+
+            /// <summary>
+            /// How far along the map is, as a keg's fill: a third while tattered, two
+            /// thirds once decoded, full once its spot is known or it is dug.
+            /// </summary>
+            public float MapProgress => !TreasureMap ? 0f
+                : MapCompleted || (MapLocated && !MapTattered) ? 1f
+                : MapTattered ? 0.34f
+                : 0.67f;
 
             /// <summary>Left-bar color for a wand, from the live palette.</summary>
             public Color? WandColor
@@ -291,6 +313,12 @@ namespace ClassicUO.Game.Managers
             // a new reading shows on the next frame.
             if (r.BonusKey == null && AppraisalTriedOn.TryLines(serial, out string[] tried))
                 ParseBonuses(tried, ref r);
+            if (r.TreasureMap)
+            {
+                r.MapLocated = TreasureMaps.Located(serial);
+                if (r.MapCompleted && r.MapLocated)
+                    TreasureMaps.Dug(serial);
+            }
             return Recolor(r);
         }
 
@@ -355,6 +383,7 @@ namespace ClassicUO.Game.Managers
                 // entity name, when the server sent one, stands in for the OPL name.
                 var bare = new Result { Name = item?.Name };
                 ParseSeed(item?.Name, ref bare);
+                ParseTreasureMap(item?.Name, ref bare);
                 return bare;
             }
 
@@ -391,7 +420,8 @@ namespace ClassicUO.Game.Managers
             //
             // Potion kegs never freeze: pouring changes the fill level, so the answer is
             // only ever good until the next label burst bumps the revision.
-            e.Frozen = r.KegPotion == null
+            // Nor treasure maps: decoding drops "tattered" and digging adds "completed by".
+            e.Frozen = r.KegPotion == null && !r.TreasureMap
                        && ((e.Attempts >= 2 && r.HasAnything && !r.Unidentified)
                            || e.Attempts >= MAX_EMPTY_ATTEMPTS);
 
@@ -422,6 +452,15 @@ namespace ClassicUO.Game.Managers
             r.Badge = null;
             r.LabelHue = 0;
             r.BadgeHue = 0;
+            if (r.TreasureMap && !r.Rare)
+            {
+                // The border is the level, the badge says it in figures (and stays
+                // when a dug map's border goes grey), the fill how far along it is.
+                r.Outline = AppraisalPalette.TreasureMap(r.MapLevel, r.MapCompleted);
+                r.Badge = r.MapLevel >= 0 ? r.MapLevel.ToString() : "?";
+                r.BadgeHue = r.MapCompleted ? (ushort)946 : (ushort)1153;
+                return r;
+            }
             if (!r.Rare)
                 return r;
 
@@ -520,10 +559,15 @@ namespace ClassicUO.Game.Managers
                 // Colour rarity sets the grade; a seed that knows its plant type is a
                 // step up, since a typed seed is what a breeder actually wants.
                 int step = Math.Clamp(r.SeedTier, 1, 4) + (r.PlantType > 0 ? 1 : 0);
-                g = Max(g, (HighlightGrade)Math.Min(step, (int)HighlightGrade.Callout));
+                g = Max(g, SeedSteps[Math.Min(step, SeedSteps.Length) - 1]);
             }
             return g;
         }
+
+        // A seed's rarity step, 1-4 (5 with a known type), as a grade. Semi-rare is
+        // not one of them: the steps were laid down before it and stay as they were.
+        private static readonly HighlightGrade[] SeedSteps =
+            { HighlightGrade.Trace, HighlightGrade.Rare, HighlightGrade.Prized, HighlightGrade.Callout };
 
         private static HighlightGrade Max(HighlightGrade a, HighlightGrade b) => a > b ? a : b;
 
@@ -613,6 +657,7 @@ namespace ClassicUO.Game.Managers
                 r.Kind = AppraisalKind.Weapon;   // slayer with no readable tier still matters
 
             ParseKeg(text, ref r);
+            ParseTreasureMap(text, ref r);
 
             // The name line, or the next one when the label merger has promoted
             // "locked down" over it.
@@ -819,6 +864,44 @@ namespace ClassicUO.Game.Managers
             ("The liquid is almost to the top of the keg", 0.97f),
             ("The keg is completely full", 1f),
         };
+
+        // ── Treasure maps ───────────────────────────────────────────────────────────
+        // RunUO names a map by level (clilocs 1041510-1041521, 1063452-3): "a tattered,
+        // adeptly drawn treasure map" until decoded, "an adeptly drawn treasure map"
+        // after, and adds "for somewhere in Felucca" and, once dug, "completed by
+        // <name>". The art (0x14EB/0x14EC) is every map's, so the name decides.
+        private static readonly string[] TreasureLevelWords =
+            { "youthful", "plainly", "expertly", "adeptly", "cleverly", "deviously", "ingeniously" };
+
+        private static readonly Regex TreasureLevelNumber = new(@"level\s*(\d)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex TreasureFacet = new(@"for somewhere in (\w+)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        internal static void ParseTreasureMap(string text, ref Result r)
+        {
+            if (string.IsNullOrEmpty(text)
+                || (text.IndexOf("treasure map", StringComparison.OrdinalIgnoreCase) < 0
+                    && text.IndexOf("treasuremap", StringComparison.OrdinalIgnoreCase) < 0))
+                return;
+
+            r.TreasureMap = true;
+            r.MapLevel = -1;
+            for (int i = 0; i < TreasureLevelWords.Length; i++)
+                if (Regex.IsMatch(text, @"\b" + TreasureLevelWords[i] + @"\b", RegexOptions.IgnoreCase))
+                {
+                    r.MapLevel = i;
+                    break;
+                }
+            if (r.MapLevel < 0)
+            {
+                Match m = TreasureLevelNumber.Match(text);
+                if (m.Success)
+                    r.MapLevel = Math.Min(m.Groups[1].Value[0] - '0', TreasureLevelWords.Length - 1);
+            }
+            r.MapTattered = text.IndexOf("tattered", StringComparison.OrdinalIgnoreCase) >= 0;
+            r.MapCompleted = text.IndexOf("completed by", StringComparison.OrdinalIgnoreCase) >= 0;
+            Match f = TreasureFacet.Match(text);
+            r.MapFacet = f.Success ? f.Groups[1].Value.ToLowerInvariant() : null;
+        }
 
         internal static void ParseKeg(string text, ref Result r)
         {

@@ -197,6 +197,9 @@ namespace ClassicUO.Game.UI.Gumps
 
                 GameActions.Print(World, $"I can't be certain but I believe this is somewhere near {mapX} and {mapY}.");
                 _hit?.SetTooltip($"Estimated loc: {mapX}, {mapY}");
+
+                // A treasure map's pin is its chest: onto the world map with it.
+                TreasureMaps.Pinned(World, LocalSerial, mapX, mapY);
             }
         }
 
