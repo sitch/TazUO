@@ -36,8 +36,8 @@ internal static class DenyWalk
         // open door shut on the player when the actual blocker was a mob, a
         // weight overload, or lag. The fallback only ever closes a door this
         // client opened, never one someone held open for us (it may be locked).
-        if (!world.Player.TryOpenDoors())
-            world.Player.TryOpenDoors(includeOpen: true);
+        if (!world.Player.TryOpenDoors(blocked: true))
+            world.Player.TryOpenDoors(includeOpen: true, blocked: true);
 
         // The weather is kept: a denied step doesn't change it, and the server won't resend what it already sent.
     }

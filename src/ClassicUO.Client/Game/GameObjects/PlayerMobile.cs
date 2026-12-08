@@ -499,7 +499,15 @@ namespace ClassicUO.Game.GameObjects
         // The double-click goes through GameActions.DoubleClick (packet 0x06) because
         // the In Mani Ylem shard rejects the dedicated 0x12/0x58 Open Door packet and
         // rubberbands the player. See IN-MANI-YLEM-SERVER-PROFILE.md "Door interaction".
-        public bool TryOpenDoors(bool includeOpen = false)
+        //
+        // Mounted, a door used rolls a fall: (100 - the average of Animal Lore,
+        // Veterinary and Animal Taming) in a hundred (the 2007 server page; live
+        // 2026-12-08 a tamer at an average of 85 was thrown riding through Yew with
+        // no other action of his). So mounted, the movement scan clicks only the door
+        // straight ahead, the one the next step goes through, never one ridden past;
+        // `blocked` (DenyWalk: the server refused the step) keeps the whole
+        // half-plane, since then a door is what stands in the way.
+        public bool TryOpenDoors(bool includeOpen = false, bool blocked = false)
         {
             if (World.Player.IsDead || !ProfileManager.CurrentProfile.AutoOpenDoors) return false;
             if (IsHidden && !ProfileManager.CurrentProfile.AutoOpenDoorsIfHidden) return false;
@@ -531,6 +539,7 @@ namespace ClassicUO.Game.GameObjects
                 // player relative to facing. dot product > 0 ⇒ 3 of 8 surrounding tiles
                 // qualify for cardinal/diagonal facing alike.
                 if (dx * fdx + dy * fdy <= 0) continue;
+                if (!blocked && IsMounted && (dx != fdx || dy != fdy)) continue;
                 sawCandidate = true;
                 if (_recentDoorClickTicks.TryGetValue(s.Serial, out uint last) &&
                     now - last < DOOR_REOPEN_COOLDOWN_MS)
