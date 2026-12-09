@@ -2214,9 +2214,13 @@ public class WorldMapGump : ResizableGump
 
         List<string> zonefiles = ZoneFilesOnDisk();
         _zoneFilesSig = ZoneFilesSignature(zonefiles);
+        _zoneFileStamps.Clear();
 
         foreach (string filename in zonefiles)
         {
+            try { _zoneFileStamps[filename] = File.GetLastWriteTimeUtc(filename).Ticks; }
+            catch { }
+
             bool shouldHide = !string.IsNullOrEmpty
             (
                 _hiddenZoneFiles.FirstOrDefault(x => x.Contains(filename))
@@ -2263,10 +2267,31 @@ public class WorldMapGump : ResizableGump
             return;
 
         bool sameFiles = files.Count == _zoneSets.ZoneSetDict.Count && files.All(_zoneSets.ZoneSetDict.ContainsKey);
-        LoadZones(true);
         if (!sameFiles)
+        {
+            LoadZones(true);
             BuildContextMenu();
+            return;
+        }
+
+        // The same files: re-read only those written since, in place, so a small file a
+        // script rewrites every few seconds (master_tamer_v3's pets) does not re-parse the
+        // big ones (its 600 KB ground, the vein and wood maps) every time.
+        foreach (string f in files)
+        {
+            long stamp;
+            try { stamp = File.GetLastWriteTimeUtc(f).Ticks; }
+            catch { continue; }
+            if (_zoneFileStamps.TryGetValue(f, out long was) && was == stamp)
+                continue;
+            _zoneFileStamps[f] = stamp;
+            bool hidden = _zoneSets.ZoneSetDict.TryGetValue(f, out ZoneSet set) && set.Hidden;
+            _zoneSets.AddZoneSetByFileName(World, f, hidden, true);
+        }
+        _zoneFilesSig = sig;
     }
+
+    private readonly Dictionary<string, long> _zoneFileStamps = new();
 
     private bool ShouldDrawGrid() => (_showGridIfZoomed && Zoom >= 4);
 
