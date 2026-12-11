@@ -78,12 +78,7 @@ namespace ClassicUO.Game.Scenes
             {
                 for (int y = py - BACK; y <= py + FRONT; y++)
                 {
-                    GameObject obj = _world.Map.GetTile(x, y, false);
-
-                    while (obj?.TPrevious != null)
-                        obj = obj.TPrevious;
-
-                    for (; obj != null; obj = obj.TNext)
+                    for (GameObject obj = TileObjects.First(_world, x, y); obj != null; obj = obj.TNext)
                     {
                         if (!TeleportOccludes(obj))
                             continue;

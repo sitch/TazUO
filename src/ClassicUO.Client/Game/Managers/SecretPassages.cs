@@ -181,7 +181,7 @@ namespace ClassicUO.Game.Managers
             {
                 for (int dy = -1; dy <= 1; dy++)
                 {
-                    for (GameObject o = First(world, item.X + dx, item.Y + dy); o != null; o = o.TNext)
+                    for (GameObject o = TileObjects.First(world, item.X + dx, item.Y + dy); o != null; o = o.TNext)
                     {
                         if (o is Static s)
                         {
@@ -196,14 +196,6 @@ namespace ClassicUO.Game.Managers
                 }
             }
             return beside && items <= WALL_MAX;
-        }
-
-        private static GameObject First(World world, int x, int y)
-        {
-            GameObject o = world.Map.GetTile(x, y, false);
-            while (o?.TPrevious != null)
-                o = o.TPrevious;
-            return o;
         }
 
         public static void Clear()

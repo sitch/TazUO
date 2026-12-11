@@ -634,15 +634,7 @@ namespace ClassicUO.Game.Managers
             _cells.Clear();
         }
 
-        private GameObject First(int x, int y)
-        {
-            GameObject obj = _world.Map.GetTile(x, y, false);
-
-            while (obj?.TPrevious != null)
-                obj = obj.TPrevious;
-
-            return obj;
-        }
+        private GameObject First(int x, int y) => TileObjects.First(_world, x, y);
 
         private static bool TryPiece(GameObject obj, out TeleportPiece piece)
         {
