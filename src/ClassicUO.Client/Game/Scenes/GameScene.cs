@@ -244,8 +244,7 @@ namespace ClassicUO.Game.Scenes
             GameController.UpdateBackgroundHueShader();
             SpellDefinition.LoadCustomSpells(_world);
             SpellVisualRangeManager.Instance.OnSceneLoad();
-            EventSink.MessageReceived += TeleportTargets.Instance.OnMessage;
-            EventSink.RawMessageReceived += TeleportTargets.Instance.OnRawMessage;
+            ModSceneLoad();
             AutoLootManager.Instance.OnSceneLoad();
             AutoSkinningManager.Instance.OnSceneLoad();
             ScavengerManager.Instance.OnSceneLoad();
@@ -463,8 +462,7 @@ namespace ClassicUO.Game.Scenes
             TileMarkerManager.Instance.Save();
             SpellVisualRangeManager.Instance.Save();
             SpellVisualRangeManager.Instance.OnSceneUnload();
-            EventSink.MessageReceived -= TeleportTargets.Instance.OnMessage;
-            EventSink.RawMessageReceived -= TeleportTargets.Instance.OnRawMessage;
+            ModSceneUnload();
             AutoLootManager.Instance.OnSceneUnload();
             GridHighlightData.Unload();
             AutoSkinningManager.Instance.OnSceneUnload();
@@ -1062,9 +1060,7 @@ namespace ClassicUO.Game.Scenes
             base.Update();
             SelfHealManager.Update();
             ScreenOverlayManager.Instance.Tick();
-            // In Mani Ylem mod: here, not while drawing, which a hidden window does not do.
-            _teleportTargets = TeleportTargets.Instance.Update(_world);
-            DungeonTraps.Update(_world, ProfileManager.CurrentProfile?.ShowDungeonTraps == true);
+            ModUpdate();
 
             if (_world.InGame)
                 _world.NameOverHeadManager.UpdateHeldHotkeys();
@@ -1438,14 +1434,7 @@ namespace ClassicUO.Game.Scenes
             DrawSelection(batcher);
             batcher.End();
 
-            // In Mani Ylem mod: the bank grid and its countdowns, after the lights so night
-            // doesn't swallow them.
-            batcher.Begin(null, Camera.ViewTransformMatrix);
-            DrawBlockGrid(batcher);
-            DrawHighlightLabels(batcher);
-            DrawTrapLabels(batcher);
-            DrawTeleportHover(batcher);
-            batcher.End();
+            ModDrawOverlay(batcher);
 
             gd.Viewport = rViewport;
 
@@ -1547,7 +1536,7 @@ namespace ClassicUO.Game.Scenes
 
         private void DrawWorld(UltimaBatcher2D batcher, ref Matrix matrix)
         {
-            BeginHighlightFrame();
+            ModBeginWorldDraw();
 
             Profiler.EnterContext("WorldSelection");
             FillGameObjectList();
@@ -1585,13 +1574,7 @@ namespace ClassicUO.Game.Scenes
                 RenderedObjectsCount += DrawRenderList(batcher, _renderListTransparentObjects);
             }
 
-            // In Mani Ylem mod: highlighted items through walls, then through ceilings.
-            DrawHighlightXray(batcher);
-            DrawCulledHighlights(batcher);
-
-            // In Mani Ylem mod: what a dungeon trap hurts, then where the Teleport cursor may land.
-            DrawTrapTiles(batcher);
-            DrawTeleportTargets(batcher);
+            ModDrawWorld(batcher);
 
             batcher.SetStencil(null);
 
