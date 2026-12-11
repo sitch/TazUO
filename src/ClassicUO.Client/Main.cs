@@ -525,7 +525,9 @@ namespace ClassicUO
                         // libraries memory-mapped; File.Copy truncates and rewrites that same
                         // inode, and the other client dies with SIGBUS on its next touch of
                         // the mapping. A rename leaves it holding the old, unlinked file.
-                        string temp = path + ".new";
+                        // The temp name is this process's own: two clients starting at once
+                        // would otherwise copy into, and rename, the same file.
+                        string temp = $"{path}.{Environment.ProcessId}.new";
 
                         try
                         {

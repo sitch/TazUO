@@ -3,6 +3,7 @@
 using System;
 using System.IO;
 using System.Text.RegularExpressions;
+using System.Threading.Tasks;
 using ClassicUO.Configuration;
 using ClassicUO.Game.Data;
 using ClassicUO.Utility;
@@ -113,27 +114,48 @@ namespace ClassicUO.Game.Managers
                         AutoFlush = true
                     };
 
-                    try
-                    {
-                        // By age, not by count: a round of logins writes a file per character, so
-                        // a hundred files can be two days of play.
-                        DateTime oldest = DateTime.UtcNow - _logsKept;
-
-                        foreach (string file in Directory.GetFiles(path, "*_journal.txt"))
-                        {
-                            if (File.GetLastWriteTimeUtc(file) < oldest)
-                                File.Delete(file);
-                        }
-                    }
-                    catch
-                    {
-                    }
+                    // Off the main thread: it only touches files, and a year of journals is
+                    // a long directory.
+                    Task.Run(() => PruneOldLogs(path));
                 }
                 catch (Exception ex)
                 {
                     Log.Error(ex.ToString());
                     // we don't want to wast time.
                     _writerHasException = true;
+                }
+            }
+        }
+
+        // By age, not by count: a round of logins writes a file per character, so a hundred
+        // files can be two days of play. Per file, so one that will not delete (open in another
+        // client) does not spare the rest.
+        private static void PruneOldLogs(string path)
+        {
+            DateTime oldest = DateTime.UtcNow - _logsKept;
+            string[] files;
+
+            try
+            {
+                files = Directory.GetFiles(path, "*_journal.txt");
+            }
+            catch (Exception ex)
+            {
+                Log.Warn($"Could not list the journal logs to prune: {ex.Message}");
+
+                return;
+            }
+
+            foreach (string file in files)
+            {
+                try
+                {
+                    if (File.GetLastWriteTimeUtc(file) < oldest)
+                        File.Delete(file);
+                }
+                catch (Exception ex)
+                {
+                    Log.Warn($"Could not prune journal log {file}: {ex.Message}");
                 }
             }
         }

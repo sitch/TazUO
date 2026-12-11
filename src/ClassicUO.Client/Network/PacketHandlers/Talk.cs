@@ -1,6 +1,7 @@
 using ClassicUO.Game;
 using ClassicUO.Game.Data;
 using ClassicUO.Game.GameObjects;
+using ClassicUO.Game.Managers;
 using ClassicUO.IO;
 
 namespace ClassicUO.Network.PacketHandlers;
@@ -55,8 +56,7 @@ internal static class Talk
         {
             text_type = TextType.OBJECT;
 
-            if (string.IsNullOrEmpty(entity.Name))
-                entity.Name = string.IsNullOrEmpty(name) ? text : name;
+            ForcedTooltipManager.AdoptName(entity, string.IsNullOrEmpty(name) ? text : name);
         }
 
         world.MessageManager.HandleMessage(entity, text, name, hue, type, (byte)font, text_type);

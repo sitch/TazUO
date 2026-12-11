@@ -1,6 +1,8 @@
 using System.Collections.Generic;
 using ClassicUO.Configuration;
+using ClassicUO.Game.Data;
 using ClassicUO.Game.GameObjects;
+using ClassicUO.Utility.Logging;
 
 namespace ClassicUO.Game.Managers
 {
@@ -11,6 +13,7 @@ namespace ClassicUO.Game.Managers
         //single-click label channel (gated by the MergeSingleClickIntoTooltip profile flag).
 
         private static readonly Dictionary<uint, long> _requestedSingleClick = new();
+        private static readonly HashSet<MessageType> _ignoredTypesLogged = new();
         private const long DELAY = 500;
         private const uint UPDATE_DELAY = 1500;
 
@@ -37,15 +40,43 @@ namespace ClassicUO.Game.Managers
             GameActions.SingleClick(world, serial);
         }
 
-        public static bool IsObjectTextRequested(World world, Entity parent, string text, ushort hue)
+        /// <summary>
+        /// Forgets the single-click request made for <paramref name="serial"/>, which left the world.
+        /// </summary>
+        public static void Forget(uint serial) => _requestedSingleClick.Remove(serial);
+
+        /// <summary>Forgets every pending single-click request, as the world is cleared.</summary>
+        public static void ForgetAll() => _requestedSingleClick.Clear();
+
+        /// <summary>
+        /// Whether the object text just received is the answer to a single-click this manager sent,
+        /// and so was taken as the entity's name or a label line instead of being shown.
+        /// With the merger on, only <see cref="MessageType.Label"/> text can be that answer.
+        /// </summary>
+        /// <param name="type">The message type the text arrived with</param>
+        /// <returns>True when the text was consumed, false when it should flow on as ordinary text</returns>
+        public static bool IsObjectTextRequested(World world, Entity parent, string text, ushort hue, MessageType type)
         {
             if (parent == null || (world.ClientFeatures.TooltipsEnabled && !ForceMerge)) return false;
 
-            if (!_requestedSingleClick.ContainsKey(parent.Serial)) return false;
+            if (!_requestedSingleClick.TryGetValue(parent.Serial, out long windowEnd)) return false;
 
-            if (Time.Ticks > _requestedSingleClick[parent.Serial])
+            if (Time.Ticks > windowEnd)
             {
                 _requestedSingleClick.Remove(parent.Serial);
+                return false;
+            }
+
+            // RunUO answers a single-click with LabelTo (an item's name and every property
+            // line: "[Exceptional]", "(locked down)", a house sign's "This house is...",
+            // a container's "(N items, M stones)"), always typed Label. Speech from the same
+            // entity inside the window is not a label. Stock old-client servers are not known
+            // to type theirs, so only the merger is strict.
+            if (ForceMerge && type != MessageType.Label)
+            {
+                if (_ignoredTypesLogged.Add(type))
+                    Log.Info($"Label window: {type} text from {parent.Serial:X8} is not a single-click answer: \"{text}\"");
+
                 return false;
             }
 
@@ -101,6 +132,18 @@ namespace ClassicUO.Game.Managers
                 world.OPL.Add(parent.Serial, Time.Ticks + UPDATE_DELAY, text, string.Empty, 0);
             }
             return true;
+        }
+
+        /// <summary>
+        /// Takes <paramref name="candidate"/> as the entity's name when it has none and the text
+        /// is not a property line. On this shard a single-click's reply burst can land a property
+        /// line ("(15 items, 51 stones)") first, and the first-empty-wins rule would otherwise
+        /// lock that string in as the name for the session.
+        /// </summary>
+        public static void AdoptName(Entity entity, string candidate)
+        {
+            if (string.IsNullOrEmpty(entity.Name) && !string.IsNullOrEmpty(candidate) && !LooksLikePropertyText(candidate))
+                entity.Name = candidate;
         }
 
         // Heuristic: action-feedback sentences begin "You ..." (skill fails, cooldowns,

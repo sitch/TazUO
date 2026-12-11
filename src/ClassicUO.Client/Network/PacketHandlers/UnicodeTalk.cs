@@ -3,6 +3,7 @@ using ClassicUO.Configuration;
 using ClassicUO.Game;
 using ClassicUO.Game.Data;
 using ClassicUO.Game.GameObjects;
+using ClassicUO.Game.Managers;
 using ClassicUO.Game.Scenes;
 using ClassicUO.IO;
 using ClassicUO.Utility.Logging;
@@ -96,8 +97,7 @@ internal static class UnicodeTalk
         {
             text_type = TextType.OBJECT;
 
-            if (string.IsNullOrEmpty(entity.Name))
-                entity.Name = string.IsNullOrEmpty(name) ? text : name;
+            ForcedTooltipManager.AdoptName(entity, string.IsNullOrEmpty(name) ? text : name);
         }
 
         world.MessageManager.HandleMessage(

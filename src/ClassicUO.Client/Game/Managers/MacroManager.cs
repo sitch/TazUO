@@ -1495,7 +1495,7 @@ namespace ClassicUO.Game.Managers
                     break;
 
                 case MacroType.OpenDoor:
-                    GameActions.OpenDoor();
+                    GameActions.OpenDoor(_world);
 
                     break;
 

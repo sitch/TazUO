@@ -1434,7 +1434,9 @@ internal static class GameActions
         }
     }
 
-    internal static void OpenDoor() => Socket.Send_OpenDoor();
+    // Through the client's own door scan (packet 0x06): the shard punishes the dedicated
+    // 0x12/0x58 Open Door packet with a rubberband.
+    internal static void OpenDoor(World world) => world.Player?.OpenDoorOnRequest();
 
     internal static void EmoteAction(string action) => Socket.Send_EmoteAction(action);
 

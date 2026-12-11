@@ -32,11 +32,17 @@ namespace ClassicUO.UnitTests.Game.Managers
         {
             SetPending(0x40001234);
 
-            ObjectActionQueue.Instance.OnServerPlaced(0x40005678);
+            try
+            {
+                ObjectActionQueue.Instance.OnServerPlaced(0x40005678);
 
-            ObjectActionQueue.Instance.TryGetPendingMove(out ItemMoveSource src).Should().BeTrue();
-            src.Serial.Should().Be(0x40001234u);
-            ObjectActionQueue.Instance.ClearPendingMove();
+                ObjectActionQueue.Instance.TryGetPendingMove(out ItemMoveSource src).Should().BeTrue();
+                src.Serial.Should().Be(0x40001234u);
+            }
+            finally
+            {
+                ObjectActionQueue.Instance.ClearPendingMove();
+            }
         }
     }
 }
