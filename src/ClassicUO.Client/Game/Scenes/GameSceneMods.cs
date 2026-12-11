@@ -20,11 +20,20 @@ namespace ClassicUO.Game.Scenes
             EventSink.RawMessageReceived += TeleportTargets.Instance.OnRawMessage;
         }
 
-        /// <summary>Scene unload: stop listening.</summary>
+        /// <summary>Scene unload: stop listening, and forget the session's world.</summary>
         private void ModSceneUnload()
         {
             EventSink.MessageReceived -= TeleportTargets.Instance.OnMessage;
             EventSink.RawMessageReceived -= TeleportTargets.Instance.OnRawMessage;
+
+            ItemAppraisal.ClearCache();
+            SecretPassages.Clear();
+            DungeonTraps.Clear();
+            HouseSigns.Clear();
+            TreasureMaps.Clear();
+            TeleportTargets.Instance.Reset();
+            _teleportTargets = false;
+            // Block grid reset goes here (integrator).
         }
 
         /// <summary>Once a frame, in <see cref="Update"/>.</summary>

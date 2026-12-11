@@ -124,7 +124,7 @@ namespace ClassicUO.Game.Managers
         private (int x, int y, int z, int map) _at;
         private uint _judgedAt, _floodedAt;
         /// <summary>Redoes the hints when what stands about the player (<see cref="Surroundings"/>) has changed.</summary>
-        private readonly TeleportChangeGate _hintGate = new(HINT_SCAN_MS, HINT_REFRESH_MS);
+        private TeleportChangeGate _hintGate = new(HINT_SCAN_MS, HINT_REFRESH_MS);
         private bool _valid;
 
         private List<TeleportClimbs.Climb> _climbs = new();
@@ -370,6 +370,26 @@ namespace ClassicUO.Game.Managers
             if (p.Skills == null || p.Skills.Length <= MAGERY || p.Skills[MAGERY].Value < HINT_MAGERY)
                 return false;
             return Time.Ticks - _standingSince >= HINT_WAIT_MS;
+        }
+
+        /// <summary>
+        /// A new session (logout, another character): nothing of the old world is kept, the world itself
+        /// included.
+        /// </summary>
+        public void Reset()
+        {
+            _wasActive = Casting = Hinting = false;
+            _attempt = default;
+            _cursorCount = 0;
+            _wordsSpell = 0;
+            _cursorTeleports = false;
+            _standing = default;
+            _standingSince = 0;
+            _climbSearchAt = 0;
+            _climbsFound = null;
+            _hintGate = new TeleportChangeGate(HINT_SCAN_MS, HINT_REFRESH_MS);
+            Clear();
+            _world = null;
         }
 
         private void Clear()
