@@ -146,8 +146,7 @@ namespace ClassicUO.Game.GameObjects
             Vector3 hue,
             float depth,
             bool isWet = false,
-            Color? outlineColor = null,
-            Color? outlineColorEnd = null
+            Color? outlineColor = null
         )
         {
             ref readonly SpriteInfo artInfo = ref Client.Game.UO.Arts.GetArt(graphic);
@@ -212,45 +211,19 @@ namespace ClassicUO.Game.GameObjects
                 {
                     Color oc = outlineColor.Value;
                     var outlineNormal = new Vector3(oc.R / 255f, oc.G / 255f, oc.B / 255f);
-                    // The outline colour's ALPHA channel scales opacity, on top of the
-                    // object's own alpha. Callers wanting a flat outline pass an opaque
-                    // colour (A=255) and behave exactly as before.
-                    Vector3 outlineHue = ShaderHueTranslator.GetOutlineHueVector(hue.Z * (oc.A / 255f));
-
-                    Vector3? endNormal = null;
-                    Vector2 outlinePos = pos;
-                    Rectangle outlineUV = artInfo.UV;
-
-                    if (outlineColorEnd.HasValue)
-                    {
-                        Color ec = outlineColorEnd.Value;
-                        endNormal = new Vector3(ec.R / 255f, ec.G / 255f, ec.B / 255f);
-
-                        // A gradient MUST be mapped to the sprite's real bounds, not the
-                        // art tile. UO tiles carry heavy transparent margin, so quad-mapped
-                        // the visible sprite only ever samples the middle of the ramp and
-                        // never reaches either endpoint — measured at roughly half the
-                        // intended range, with small sprites collapsing to near-flat.
-                        Rectangle b = Client.Game.UO.Arts.GetRealArtBounds(graphic);
-                        if (b.Width > 0 && b.Height > 0)
-                        {
-                            outlineUV = new Rectangle(artInfo.UV.X + b.X, artInfo.UV.Y + b.Y, b.Width, b.Height);
-                            outlinePos = new Vector2(pos.X + b.X, pos.Y + b.Y);
-                        }
-                    }
+                    Vector3 outlineHue = ShaderHueTranslator.GetOutlineHueVector(hue.Z);
 
                     batcher.DrawOutlined(
                         artInfo.Texture,
-                        outlinePos,
-                        outlineUV,
+                        pos,
+                        artInfo.UV,
                         outlineHue,
                         outlineNormal,
                         0f,
                         Vector2.Zero,
                         Vector2.One,
                         SpriteEffects.None,
-                        renderDepth - 0.001f,
-                        endNormal
+                        renderDepth - 0.001f
                     );
                 }
             }
@@ -424,6 +397,9 @@ namespace ClassicUO.Game.GameObjects
             return artInfo.Texture != null;
         }
 
+        /// <summary>Texels of room the outline quad gets each side, so a sprite filling its art rectangle isn't clipped.</summary>
+        private const float OUTLINE_PAD = 1f;
+
         /// <summary>
         /// The outline ring around a sprite. The shader draws a fixed 1 px ring; a
         /// heavier weight adds copies offset along the four axes, so the ring grows
@@ -504,7 +480,8 @@ namespace ClassicUO.Game.GameObjects
                     Vector2.One,
                     SpriteEffects.None,
                     depth,
-                    endNormal
+                    endNormal,
+                    OUTLINE_PAD
                 );
             }
         }
