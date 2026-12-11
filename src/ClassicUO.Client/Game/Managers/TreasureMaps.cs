@@ -20,12 +20,16 @@ namespace ClassicUO.Game.Managers
         private const string COLOR = "#FFD23F";
         private const string DUG = " dug ";
 
-        private static readonly string[] LevelWords =
+        /// <summary>RunUO's level 0 to 6, as the map's name says it.</summary>
+        internal static readonly string[] LevelWords =
             { "youthful", "plainly", "expertly", "adeptly", "cleverly", "deviously", "ingeniously" };
 
-        // serial → its mark is dug. Asked every frame per map in a grid, so the file
-        // is only read once a serial, never per frame.
+        // serial → its mark is dug; a serial with no mark is in _unmarked. Asked every
+        // frame per map in a grid, so the marks are searched once a serial and the
+        // answers kept while the file holds the same marks (MapMarks.Version).
         private static readonly Dictionary<uint, bool> _known = new();
+        private static readonly HashSet<uint> _unmarked = new();
+        private static int _seenVersion = -1;
 
         private static string Tag(uint serial) => "#" + serial.ToString("X8");
 
@@ -33,13 +37,30 @@ namespace ClassicUO.Game.Managers
 
         private static bool Lookup(uint serial, out bool dug)
         {
+            SyncWithFile();
             if (_known.TryGetValue(serial, out dug))
                 return true;
+            if (_unmarked.Contains(serial))
+                return false;
             if (!MapMarks.FindTagged(FILE, Tag(serial), out _, out _, out _, out string name))
-                return false;   // asked again next frame: cheap, the file is held in memory
+            {
+                _unmarked.Add(serial);
+                return false;
+            }
             dug = name.IndexOf(DUG, StringComparison.Ordinal) >= 0;
             _known[serial] = dug;
             return true;
+        }
+
+        /// <summary>Drops the answers when the file's marks have changed (a sync, a rename, a pin).</summary>
+        private static void SyncWithFile()
+        {
+            int version = MapMarks.Version(FILE);
+            if (version == _seenVersion)
+                return;
+            _seenVersion = version;
+            _known.Clear();
+            _unmarked.Clear();
         }
 
         /// <summary>The map's pin read: mark where its chest lies.</summary>
@@ -57,8 +78,7 @@ namespace ClassicUO.Game.Managers
             string name = r.MapCompleted
                 ? $"Treasure {(r.MapLevel >= 0 ? r.MapLevel.ToString() : "?")}{DUG}{DateTime.Now:yyyy-MM-dd} {Tag(serial)}"
                 : $"Treasure {level} {Tag(serial)}";
-            MapMarks.Note(FILE, x, y, map, name, COLOR, out _);
-            _known[serial] = r.MapCompleted;
+            MapMarks.Note(FILE, x, y, map, name, COLOR, out _, Tag(serial));
         }
 
         /// <summary>The map says "completed by": rename its mark, once.</summary>
@@ -72,7 +92,7 @@ namespace ClassicUO.Game.Managers
             // "Treasure 3 adeptly #…" → "Treasure 3 dug 2026-12-07 #…"
             string[] words = name.Split(' ');
             string level = words.Length > 1 ? words[1] : "?";
-            MapMarks.Note(FILE, x, y, map, $"Treasure {level}{DUG}{DateTime.Now:yyyy-MM-dd} {Tag(serial)}", COLOR, out _);
+            MapMarks.Note(FILE, x, y, map, $"Treasure {level}{DUG}{DateTime.Now:yyyy-MM-dd} {Tag(serial)}", COLOR, out _, Tag(serial));
         }
 
         private static int? FacetIndex(string facet) => facet switch
@@ -85,6 +105,11 @@ namespace ClassicUO.Game.Managers
             _ => null,
         };
 
-        public static void Clear() => _known.Clear();
+        public static void Clear()
+        {
+            _known.Clear();
+            _unmarked.Clear();
+            _seenVersion = -1;
+        }
     }
 }
