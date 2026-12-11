@@ -68,25 +68,58 @@ namespace ClassicUO.Game.Managers
             public bool Movable;
             /// <summary>A bare answer would mean loose: the asker stands where the shard says "locked down".</summary>
             public bool Trusted = true;
+            /// <summary>Tick of the last <see cref="Ask"/>, so a full cache drops what nothing has asked about lately.</summary>
+            public uint Touched;
         }
 
         private static readonly Dictionary<uint, Entry> _entries = new();
+        /// <summary>What an item's OPL text says, by the revision it was read at.</summary>
+        private static readonly Dictionary<uint, (uint Revision, bool Says)> _textSays = new();
+        private static readonly List<KeyValuePair<uint, Entry>> _evictScratch = new();
         private static uint _window;
         private static int _windowAsks;
         private static int _windowRechecks;
 
         /// <summary>What is known, without asking: the last answer, else the OPL text.</summary>
-        public static State Read(World world, uint serial)
+        private static State Read(World world, uint serial)
         {
             if (_entries.TryGetValue(serial, out Entry e) && e.State != State.Unknown)
                 return e.State;
-            if (!world.OPL.TryGetNameAndData(serial, out string name, out string data))
+            if (!world.OPL.TryGetRevision(serial, out uint revision))
                 return State.Unknown;
-            return Says(name) || Says(data) ? State.LockedDown : State.Loose;
+            return TextSays(world, serial, revision) ? State.LockedDown : State.Loose;
         }
 
-        /// <summary>True when the item is known to be locked down.</summary>
+        /// <summary>
+        /// True when the item is known to be locked down: the last answer, else what its
+        /// OPL text says. The one definition of "locked down", for the loose check, the
+        /// collector grade and the chest glow alike.
+        /// </summary>
         public static bool IsLockedDown(World world, uint serial) => Read(world, serial) == State.LockedDown;
+
+        /// <summary>
+        /// <see cref="IsLockedDown(World, uint)"/> for a caller that already holds
+        /// what the OPL text says (<see cref="Says"/> on its name or data).
+        /// </summary>
+        public static bool IsLockedDown(uint serial, bool textSays)
+        {
+            if (_entries.TryGetValue(serial, out Entry e) && e.State != State.Unknown)
+                return e.State == State.LockedDown;
+            return textSays;
+        }
+
+        /// <summary>The OPL text's say, worked out once per revision: it is asked for every ground item each frame.</summary>
+        private static bool TextSays(World world, uint serial, uint revision)
+        {
+            if (_textSays.TryGetValue(serial, out (uint Revision, bool Says) cached) && cached.Revision == revision)
+                return cached.Says;
+            bool says = world.OPL.TryGetNameAndData(serial, out string name, out string data)
+                        && (Says(name) || Says(data));
+            if (_textSays.Count >= CACHE_MAX)
+                _textSays.Clear();   // derived from the OPL; worked out again on demand
+            _textSays[serial] = (revision, says);
+            return says;
+        }
 
         /// <summary>
         /// The item's state, clicking it when an answer is due: never answered yet, or
@@ -100,14 +133,15 @@ namespace ClassicUO.Game.Managers
             if (!_entries.TryGetValue(serial, out Entry e))
             {
                 if (_entries.Count >= CACHE_MAX)
-                    _entries.Clear();
+                    Evict(world);
                 e = new Entry();
                 _entries[serial] = e;
             }
+            uint now = Time.Ticks;
+            e.Touched = now;
             e.Movable = movable;
             e.Trusted = trusted;
 
-            uint now = Time.Ticks;
             if (e.Sent != 0)
             {
                 if (e.Answered != 0)
@@ -185,6 +219,32 @@ namespace ClassicUO.Game.Managers
                 _entries.Remove(serial);
         }
 
+        /// <summary>
+        /// Make room: first the items the world no longer holds, then, if every entry is
+        /// live, the quarter asked about longest ago. Dropping them all would put every
+        /// house item back to dark, to be clicked again ten a second.
+        /// </summary>
+        private static void Evict(World world)
+        {
+            _evictScratch.Clear();
+            foreach (KeyValuePair<uint, Entry> entry in _entries)
+                if (!world.Items.ContainsKey(entry.Key))
+                    _evictScratch.Add(entry);
+            foreach (KeyValuePair<uint, Entry> gone in _evictScratch)
+                _entries.Remove(gone.Key);
+            if (_entries.Count < CACHE_MAX)
+                return;
+
+            _evictScratch.Clear();
+            _evictScratch.AddRange(_entries);
+            // Ticks wrap after 49 days; a wrapped difference still orders what is near now.
+            uint now = Time.Ticks;
+            _evictScratch.Sort((a, b) => (now - b.Value.Touched).CompareTo(now - a.Value.Touched));
+            for (int i = 0; i < _evictScratch.Count / 4; i++)
+                _entries.Remove(_evictScratch[i].Key);
+            _evictScratch.Clear();
+        }
+
         private static bool Spend(bool isRecheck)
         {
             if (Time.Ticks - _window >= 1000)
@@ -200,10 +260,23 @@ namespace ClassicUO.Game.Managers
             return true;
         }
 
-        /// <summary>A label line saying the item is locked down (or locked down and secure).</summary>
+        /// <summary>
+        /// A label line saying the item is locked down. Cliloc 501644 "locked down &amp;
+        /// secure" contains the words too, so "secure" alone is no part of the test.
+        /// </summary>
         internal static bool Says(string text) =>
             !string.IsNullOrEmpty(text) && text.IndexOf("locked down", StringComparison.OrdinalIgnoreCase) >= 0;
 
-        public static void Clear() => _entries.Clear();
+        /// <summary>Entries held; for tests.</summary>
+        internal static int Count => _entries.Count;
+
+        public static void Clear()
+        {
+            _entries.Clear();
+            _textSays.Clear();
+            _window = 0;
+            _windowAsks = 0;
+            _windowRechecks = 0;
+        }
     }
 }
