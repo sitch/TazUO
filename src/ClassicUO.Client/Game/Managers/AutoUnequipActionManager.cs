@@ -16,12 +16,6 @@ namespace ClassicUO.Game.Managers;
 
 public sealed partial class AutoUnequipActionManager : IDisposable
 {
-    private struct Armament(uint serial, Layer layer)
-    {
-        public readonly uint Serial = serial;
-        public readonly Layer Layer = layer;
-    }
-
     public static AutoUnequipActionManager Instance { get; private set; }
 
     private readonly World _world;
@@ -65,23 +59,8 @@ public sealed partial class AutoUnequipActionManager : IDisposable
     /// <summary>How long a queued cast may sit unsent before the hold gives up on it (ms)</summary>
     private const uint UNSENT_CAST_TIMEOUT_MS = 15000;
 
-    /// <summary>Armaments taken off and not yet put back. Consumer task only.</summary>
-    private readonly List<Armament> _held = new();
-
-    /// <summary>The queued re-arm actions, so a new cast can cancel them. Consumer task only.</summary>
-    private readonly List<ObjectActionQueueItem> _rearmItems = new();
-
-    /// <summary>How many of <see cref="_rearmItems"/> have yet to run; a fresh array per re-arm</summary>
-    private int[] _rearmsLeft;
-
-    /// <summary>Whether the held armaments are waiting on a spell (as opposed to a potion)</summary>
-    private bool _awaitingCast;
-
-    /// <summary>
-    ///     True while armaments are off and not yet back. A cast made now is intercepted even with
-    ///     empty hands, so it can cancel a queued re-arm instead of being disturbed by it.
-    /// </summary>
-    private volatile bool _holdingArms;
+    /// <summary>The armaments taken off and not yet put back</summary>
+    private readonly RearmHold _hold = new();
 
     private int _castsQueued;      // casts handed to the action queue and not yet sent
     private uint _holdStartTick;   // when the last batch was queued
@@ -217,7 +196,7 @@ public sealed partial class AutoUnequipActionManager : IDisposable
 
         // Armaments are already off for an earlier cast: this one must go through the consumer too,
         // or a re-arm queued for the earlier cast lands in the middle of it.
-        if (_holdingArms)
+        if (_hold.IsHolding)
             return true;
 
         List<Armament> arms = GetArmingState();
@@ -304,33 +283,68 @@ public sealed partial class AutoUnequipActionManager : IDisposable
         {
             while (true)
             {
-                if (_held.Count == 0)
+                try
                 {
-                    // Wait for interception requests/cancellation
-                    if (!await _flushChannel.Reader.WaitToReadAsync(_cTokenSource.Token))
-                        break;
+                    if (_hold.Phase == RearmPhase.Idle)
+                    {
+                        // Wait for interception requests/cancellation
+                        if (!await _flushChannel.Reader.WaitToReadAsync(_cTokenSource.Token))
+                            break;
 
-                    // A micro-delay to let producers settle, in case of a series of actions
-                    await Task.Delay(50, _cTokenSource.Token);
+                        // A micro-delay to let producers settle, in case of a series of actions
+                        await Task.Delay(50, _cTokenSource.Token);
+                    }
+                    else
+                        // Armaments are off: watch the cast they are off for, and for a new one
+                        await Task.Delay(REARM_POLL_MS, _cTokenSource.Token);
+
+                    // Gather-up whatever tasks we've collected until now
+                    var tasks = new List<Intercept>();
+                    while (_flushChannel.Reader.TryRead(out Intercept task))
+                        tasks.Add(task);
+
+                    if (tasks.Count > 0)
+                        ExecuteBatchedTasks(tasks);
+                    else if (_hold.Phase != RearmPhase.Idle)
+                        ReEquipWhenCastIsOver();
                 }
-                else
-                    // Armaments are off: watch the cast they are off for, and for a new one
-                    await Task.Delay(REARM_POLL_MS, _cTokenSource.Token);
-
-                // Gather-up whatever tasks we've collected until now
-                var tasks = new List<Intercept>();
-                while (_flushChannel.Reader.TryRead(out Intercept task))
-                    tasks.Add(task);
-
-                if (tasks.Count > 0)
-                    ExecuteBatchedTasks(tasks);
-                else if (_held.Count > 0)
-                    ReEquipWhenCastIsOver();
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    // One bad iteration must not end the consumer with the weapons off the player
+                    RecoverFromFault(ex);
+                }
             }
         }
         catch (OperationCanceledException)
         {
             Log.Info("Auto-Unequip action consumer has been interrupted by a cancellation request");
+        }
+    }
+
+    /// <summary>
+    ///     An iteration of the consumer failed. Whatever it held is queued back onto the player, the
+    ///     hold is released and the consumer carries on. Actions of the failed batch that were not
+    ///     yet queued are lost.
+    /// </summary>
+    private void RecoverFromFault(Exception fault)
+    {
+        Log.Error($"Auto-Unequip action consumer faulted, re-arming and carrying on: {fault}");
+
+        Armament[] held = _hold.Abort();
+        if (held.Length == 0)
+            return;
+
+        try
+        {
+            EnqueueReEquip(held);
+        }
+        catch (Exception ex)
+        {
+            Log.Error($"Auto-Unequip could not queue the re-arm after a fault: {ex}");
         }
     }
 
@@ -356,21 +370,17 @@ public sealed partial class AutoUnequipActionManager : IDisposable
         List<Armament> arms = MainThreadQueue.BubblingInvokeOnMainThread(() => IsPlayerBackpackAvailable ? GetArmingState() : null, _cTokenSource.Token);
         if (arms == null) // null means world/player/backpack are gone and we should stop.
         {
-            ReleaseHold();
+            _hold.Release();
             return;
         }
 
         _cTokenSource.Token.ThrowIfCancellationRequested();
 
         // A re-arm still queued for an earlier cast would run before these and disturb them
-        CancelQueuedReEquip();
-
-        foreach (Armament arm in arms)
-            if (!_held.Exists(h => h.Serial == arm.Serial))
-                _held.Add(arm);
+        _hold.CancelRearm();
 
         // Potions included: their re-arm is queued behind them, and a cast made before it runs must cancel it
-        _holdingArms = _held.Count > 0;
+        _hold.Disarm(arms);
 
         // Enqueue a disarm if necessary
         if (arms.Count > 0)
@@ -380,9 +390,9 @@ public sealed partial class AutoUnequipActionManager : IDisposable
         // Enqueue all batched actions
         foreach (Intercept task in tasks)
         {
-            if (task.IsSpell && _held.Count > 0)
+            if (task.IsSpell && _hold.Held.Count > 0)
             {
-                _awaitingCast = true;
+                _hold.AwaitCast();
                 Interlocked.Increment(ref _castsQueued);
                 ObjectActionQueue.Instance.Enqueue(new ObjectActionQueueItem(() =>
                 {
@@ -398,8 +408,8 @@ public sealed partial class AutoUnequipActionManager : IDisposable
         _cTokenSource.Token.ThrowIfCancellationRequested();
 
         // Nothing to wait for (potions only): re-arm straight behind the actions
-        if (_held.Count > 0 && !_awaitingCast)
-            EnqueueReEquip(_held);
+        if (_hold.Held.Count > 0 && _hold.Phase != RearmPhase.WaitingForCast)
+            _hold.BeginRearm(EnqueueReEquip(_hold.Held));
     }
 
     /// <summary>
@@ -459,42 +469,18 @@ public sealed partial class AutoUnequipActionManager : IDisposable
     /// </summary>
     private void ReEquipWhenCastIsOver()
     {
-        if (_rearmItems.Count > 0)
+        if (_hold.Phase == RearmPhase.Rearming)
         {
-            if (Volatile.Read(ref _rearmsLeft[0]) <= 0)
-                ReleaseHold();
+            if (_hold.IsRearmDone)
+                _hold.Release();
             return;
         }
 
         bool? over = MainThreadQueue.BubblingInvokeOnMainThread(IsHeldCastOver, _cTokenSource.Token);
         if (over == null)
-            ReleaseHold();
+            _hold.Release();
         else if (over.Value)
-            EnqueueReEquip(_held);
-    }
-
-    /// <summary>
-    ///     Forget the held armaments. They are back in hand, or there is no player to hand them to.
-    /// </summary>
-    private void ReleaseHold()
-    {
-        _held.Clear();
-        _rearmItems.Clear();
-        _rearmsLeft = null;
-        _awaitingCast = false;
-        _holdingArms = false;
-    }
-
-    /// <summary>
-    ///     Cancel a re-arm that is queued but has not run, keeping the armaments held
-    /// </summary>
-    private void CancelQueuedReEquip()
-    {
-        foreach (ObjectActionQueueItem item in _rearmItems)
-            item.SetCanceled();
-
-        _rearmItems.Clear();
-        _rearmsLeft = null;
+            _hold.BeginRearm(EnqueueReEquip(_hold.Held));
     }
 
     /// <summary>
@@ -535,11 +521,10 @@ public sealed partial class AutoUnequipActionManager : IDisposable
     ///     Enqueues the given armaments for re-equipment
     /// </summary>
     /// <param name="arms">The armaments to re-equip</param>
-    private void EnqueueReEquip(IList<Armament> arms)
+    /// <returns>The queued re-arm, for the hold to wait on</returns>
+    private Rearm EnqueueReEquip(IReadOnlyCollection<Armament> arms)
     {
-        int[] left = [arms.Count];
-        _rearmsLeft = left;
-        _awaitingCast = false;
+        var rearm = new Rearm(arms.Count);
 
         foreach (Armament arm in arms)
         {
@@ -550,11 +535,13 @@ public sealed partial class AutoUnequipActionManager : IDisposable
 
                 if (item != null && backpackItem != null && item.Container == backpackItem.Serial)
                     MoveRequest.EquipItem(arm.Serial, arm.Layer)?.Execute();
-            }, _ => Interlocked.Decrement(ref left[0]));
+            }, _ => rearm.ItemDone());
 
-            _rearmItems.Add(queued);
+            rearm.Items.Add(queued);
             ObjectActionQueue.Instance.Enqueue(queued, ActionPriority.EquipItem);
         }
+
+        return rearm;
     }
 
     #endregion

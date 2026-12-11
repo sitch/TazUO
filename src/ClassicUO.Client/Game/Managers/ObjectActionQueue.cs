@@ -137,7 +137,10 @@ public class ObjectActionQueueItem(Action action, Action<ObjectActionQueueItem> 
 {
     public Action Action { get; } = action;
     public Action<ObjectActionQueueItem> AfterInvoked { get; } = afterInvoked;
-    public bool Canceled { get; private set; }
+    // Set from the auto-unequip's consumer thread, read by the main thread's queue update
+    private volatile bool _canceled;
+
+    public bool Canceled => _canceled;
 
     /// <summary>
     /// Item serial this action moves, or zero when the action does not target a specific item.
@@ -154,7 +157,7 @@ public class ObjectActionQueueItem(Action action, Action<ObjectActionQueueItem> 
     /// </summary>
     public Func<bool> TriggersGlobalCooldown { get; init; } = static () => true;
 
-    public void SetCanceled(bool canceled = true) => Canceled = canceled;
+    public void SetCanceled(bool canceled = true) => _canceled = canceled;
 
     private static ObjectActionQueueItem FromMoveRequest(MoveRequest moveRequest) =>
         new(() =>
