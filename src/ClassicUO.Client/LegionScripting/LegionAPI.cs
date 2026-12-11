@@ -5400,7 +5400,7 @@ namespace ClassicUO.LegionScripting
 
         /// <summary>
         /// In Mani Ylem mod: draw fine lines on the boundaries of the server's resource banks
-        /// (8x8 blocks of the map for ore and fish, 4x3 for wood), following the land's slope, within `radius` tiles of the player.
+        /// (8x8 blocks of the map for ore and fish, 4x3 for wood), following the land's slope, within `radius` tiles of the player (at most 64).
         /// Over a cave, where the rock overhead is not drawn, the lines lie at the player's height.
         /// Example:
         /// ```py
@@ -5413,7 +5413,7 @@ namespace ClassicUO.LegionScripting
         /// <param name="show">True to draw the grid, False to hide it (countdowns still draw)</param>
         /// <param name="hue">Line hue</param>
         /// <param name="size">Block width in tiles (and height, unless sizeY is given)</param>
-        /// <param name="radius">How far from the player to draw, in tiles</param>
+        /// <param name="radius">How far from the player to draw, in tiles; at most 64</param>
         /// <param name="thickness">Line width in pixels</param>
         /// <param name="sizeY">Block height in tiles; 0 for the same as size</param>
         /// <param name="layer">0 the bank grid (the countdowns' blocks), 1 a second grid drawn with it</param>
@@ -5426,7 +5426,7 @@ namespace ClassicUO.LegionScripting
         /// <summary>
         /// In Mani Ylem mod: show a countdown at the centre of block (bx, by) (tiles bx*size.. by*sizeY.., as ShowBlockGrid last set them)
         /// until its bank is back. The client counts down on its own; set it once. Seconds of 0
-        /// or less removes it.
+        /// or less removes it; a longer wait than 24 days counts as 24.
         /// Example:
         /// ```py
         /// API.SetBlockTimer(4000 // 8, 288 // 8, 1200, 2213)

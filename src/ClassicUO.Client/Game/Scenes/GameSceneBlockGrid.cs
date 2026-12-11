@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
+using System;
 using System.Collections.Generic;
 using ClassicUO.Game.GameObjects;
 using ClassicUO.Game.Managers;
@@ -15,6 +16,16 @@ namespace ClassicUO.Game.Scenes
         private readonly Dictionary<(int map, int bx, int by), (string text, ushort hue, RenderedText rt)> _blockLabels = new();
         private readonly List<(int map, int bx, int by)> _blockScratch = new();
 
+        // Land Z at the corners within the grids' reach of the player, read once per player tile:
+        // the lines pass each corner twice a frame a layer, and Z is fixed for a map.
+        private sbyte[] _cornerZ;
+        private int _cornerZMap = -1;
+        private int _cornerZX;
+        private int _cornerZY;
+        private int _cornerZOriginX;
+        private int _cornerZOriginY;
+        private int _cornerZSide;
+
         /// <summary>
         /// In Mani Ylem mod: the bank grid and its countdowns (<see cref="BlockGridManager"/>).
         ///
@@ -29,13 +40,30 @@ namespace ClassicUO.Game.Scenes
         {
             BlockGridManager grid = BlockGridManager.Instance;
 
-            if ((!grid.AnyShown && grid.Timers.Count == 0) || _world.Player == null || _world.Map == null)
+            if (!grid.AnyShown && grid.Timers.Count == 0)
+            {
+                // Nothing to draw: the labels of timers that were cleared go with them.
+                ClearBlockLabels();
+
+                return;
+            }
+
+            if (_world.Player == null || _world.Map == null)
             {
                 return;
             }
 
             int px = _world.Player.X;
             int py = _world.Player.Y;
+
+            if (grid.AnyShown)
+            {
+                CacheCornerZ(px, py, grid.Reach);
+            }
+            else
+            {
+                _cornerZ = null;
+            }
 
             for (int i = BlockGridManager.LAYERS - 1; i >= 0; i--)
             {
@@ -107,6 +135,85 @@ namespace ClassicUO.Game.Scenes
                     a = b;
                 }
             }
+        }
+
+        /// <summary>
+        /// Called when the scene unloads: the countdown labels' textures are destroyed and the
+        /// manager, which outlives the scene, starts clean, so a character that logs in next
+        /// does not see the last one's grid and timers.
+        /// </summary>
+        private void UnloadBlockGrid()
+        {
+            ClearBlockLabels();
+            _cornerZ = null;
+            _cornerZMap = -1;
+            BlockGridManager.Instance.Reset();
+        }
+
+        private void ClearBlockLabels()
+        {
+            if (_blockLabels.Count == 0)
+            {
+                return;
+            }
+
+            foreach (var label in _blockLabels.Values)
+            {
+                label.rt?.Destroy();
+            }
+
+            _blockLabels.Clear();
+        }
+
+        /// <summary>
+        /// Fills the corner Z window for the corners a grid within <paramref name="radius"/> of
+        /// (px, py) draws: x and y in [p - radius, p + radius + 1].
+        /// </summary>
+        private void CacheCornerZ(int px, int py, int radius)
+        {
+            int side = 2 * radius + 2;
+            int map = _world.Map.Index;
+
+            if (_cornerZ != null && map == _cornerZMap && px == _cornerZX && py == _cornerZY && side == _cornerZSide)
+            {
+                return;
+            }
+
+            if (_cornerZ == null || _cornerZ.Length != side * side)
+            {
+                _cornerZ = new sbyte[side * side];
+            }
+
+            for (int j = 0; j < side; j++)
+            {
+                for (int i = 0; i < side; i++)
+                {
+                    _cornerZ[j * side + i] = _world.Map.GetTileZ(px - radius + i, py - radius + j);
+                }
+            }
+
+            _cornerZMap = map;
+            _cornerZX = px;
+            _cornerZY = py;
+            _cornerZOriginX = px - radius;
+            _cornerZOriginY = py - radius;
+            _cornerZSide = side;
+        }
+
+        private sbyte CornerZ(int cx, int cy)
+        {
+            if (_cornerZ != null)
+            {
+                int i = cx - _cornerZOriginX;
+                int j = cy - _cornerZOriginY;
+
+                if ((uint)i < (uint)_cornerZSide && (uint)j < (uint)_cornerZSide)
+                {
+                    return _cornerZ[j * _cornerZSide + i];
+                }
+            }
+
+            return _world.Map.GetTileZ(cx, cy);
         }
 
         private void DrawBlockTimers(UltimaBatcher2D batcher, BlockGridManager grid, int x0, int x1, int y0, int y1)
@@ -199,7 +306,7 @@ namespace ClassicUO.Game.Scenes
         /// </summary>
         private Vector2 CornerToScreen(int cx, int cy)
         {
-            sbyte z = _world.Map.GetTileZ(cx, cy);
+            sbyte z = CornerZ(cx, cy);
 
             if (z == -125 || z > _maxGroundZ)
             {

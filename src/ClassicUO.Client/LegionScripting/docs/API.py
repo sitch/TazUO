@@ -4211,7 +4211,7 @@ def MarkTile(x: "int", y: "int", hue: "int", map: "int" = -1) -> None:
 def ShowBlockGrid(show: "bool", hue: "int" = 1153, size: "int" = 8, radius: "int" = 24, thickness: "int" = 1, sizeY: "int" = 0, layer: "int" = 0, dash: "int" = 0) -> None:
     """
     In Mani Ylem mod: draw fine lines on the boundaries of the server's resource banks
-    (8x8 blocks of the map for ore and fish, 4x3 for wood), following the land's slope, within `radius` tiles of the player.
+    (8x8 blocks of the map for ore and fish, 4x3 for wood), following the land's slope, within `radius` tiles of the player (at most 64).
     Over a cave, where the rock overhead is not drawn, the lines lie at the player's height.
     
     **Example:**
@@ -4229,7 +4229,7 @@ def SetBlockTimer(bx: "int", by: "int", seconds: "float", hue: "int" = 1153, map
     """
     In Mani Ylem mod: show a countdown at the centre of block (bx, by) (tiles bx*size.. by*sizeY.., as ShowBlockGrid last set them)
     until its bank is back. The client counts down on its own; set it once. Seconds of 0
-    or less removes it.
+    or less removes it; a longer wait than 24 days counts as 24.
     
     **Example:**
     
