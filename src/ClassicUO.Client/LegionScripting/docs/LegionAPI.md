@@ -496,7 +496,7 @@ if player.HitsMax - player.Hits > 10 or player.IsPoisoned:
 ---
 
 ### ClearLeftHand
-
+`(kr)`
 If you have an item in your left hand, move it to your backpack
 Sets API.Found to the item's serial.
 
@@ -508,12 +508,18 @@ if leftHand:
   API.SysMsg("Cleared left hand: " + leftHand.Name)
 ```
 
+**Parameters:**
+
+| Name | Type | Optional | Description |
+| --- | --- | --- | --- |
+| `kr` | `bool` | ✅ Yes | True to use the faster KR packet (not supported everywhere) |
+
 **Return Type:** `ApiItem` - The item that was in your hand
 
 ---
 
 ### ClearRightHand
-
+`(kr)`
 If you have an item in your right hand, move it to your backpack
 Sets API.Found to the item's serial.
 
@@ -524,6 +530,12 @@ rightHand = API.ClearRightHand()
 if rightHand:
   API.SysMsg("Cleared right hand: " + rightHand.Name)
 ```
+
+**Parameters:**
+
+| Name | Type | Optional | Description |
+| --- | --- | --- | --- |
+| `kr` | `bool` | ✅ Yes | True to use the faster KR packet (not supported everywhere) |
 
 **Return Type:** `ApiItem` - The item that was in your hand
 
@@ -704,7 +716,7 @@ Returns true if a gray menu was found and a response was sent.
 ---
 
 ### EquipItem
-`(serial)`
+`(serial, kr)`
 Attempt to equip an item. Layer is automatically detected.
 
 **Example:**
@@ -720,6 +732,7 @@ API.EquipItem(lefthand)
 | Name | Type | Optional | Description |
 | --- | --- | --- | --- |
 | `serial` | `uint` | ❌ No |  |
+| `kr` | `bool` | ✅ Yes | True to use the faster KR packet (not supported everywhere) |
 
 **Return Type:** `void` *(Does not return anything)*
 

@@ -3,6 +3,27 @@ All notable changes to TazUO will be recorded here.
 
 ---
 
+## 12/11/26
+* ***Feature:*** EnhancedMap chat now has its own window, opened from the world map's right-click menu, showing a rolling log of room messages with an input for sending your own - [P.R 1277](https://github.com/PlayTazUO/TazUO/pull/1277) ([bittiez](https://github.com/bittiez))
+
+## 12/10/26
+* ***Feature:*** The Gump Position Manager now has an `Auto Close` column - tick it to close a gump automatically whenever the server sends it, and untick it in the saved list to let the gump open again - [P.R 1273](https://github.com/PlayTazUO/TazUO/pull/1273)
+* ***Feature:*** The web map now supports multi-clienting: a client that cannot bind the web map port joins the client already hosting it and adds its own character to the map instead of failing on the busy port - if the hosting client disconnects a joined client takes over hosting, and a joined client's browser shows a notice and hides the host's journal - [P.R 1272](https://github.com/PlayTazUO/TazUO/pull/1272) ([bittiez](https://github.com/bittiez))
+* ***Feature:*** Server gumps now support `{hitbox x y width height action param buttonID}` and `{onclick buttonID type param}` commands - `hitbox` draws nothing but acts as a button over its rectangle, while `onclick` makes the previously sent control behave as a button, so servers can make any gump art clickable - [P.R 1271](https://github.com/PlayTazUO/TazUO/pull/1271)
+* ***Feature:*** Original containers now honour the `Highlight low contrast items` option, drawing the chosen border, spotlight or full highlight behind items that blend into the container art just like grid containers - the option has moved to the general container options since it applies to both styles - [P.R 1269](https://github.com/PlayTazUO/TazUO/pull/1269)
+* ***Feature:*** Screenshots are now two rebindable hotkeys in the hotkey manager, under a new Screenshots category - `Take a screenshot` (default `PrintScreen`) captures the full screen and `Screenshot hovered tooltip or window` (default `Ctrl+PrintScreen`) captures the current tooltip or the control under the cursor - [P.R 1270](https://github.com/PlayTazUO/TazUO/pull/1270) ([bittiez](https://github.com/bittiez))
+* ***Feature:*** Action hotkeys can now be bound to the mouse wheel (with optional Ctrl/Shift/Alt), not just keys, mouse buttons and controller buttons - this covers action bar and counter cells, script toggle hotkeys and the screenshot hotkeys above - [P.R 1270](https://github.com/PlayTazUO/TazUO/pull/1270) ([bittiez](https://github.com/bittiez))
+
+## 12/09/26
+* ***Fix:*** Several bugs in Script Constants Editor Window and missing C# support - [P.R 1265](https://github.com/PlayTazUO/TazUO/pull/1265) ([yuval-po](https://github.com/yuval-po))
+
+
+## 12/08/26
+* ***Fix:*** Spell name display no longer replaces the wrong part of the message when a spell's localized name is the same length as the `{spell}` placeholder, so Bombard shows `Corp Por Ylem [Bombard]` instead of `Bombardr Ylem [{spell}]`
+* ***Feature:*** The marker manager now shows a `Convert to correct .map format` button on every UOAM `.map` tab - it raises each marker's facet by one to repair files that were hand-edited while TazUO read that field as a direct map index. The button's tooltip explains the format and warns that a file already in the correct format will be pushed one map too far - [P.R 1268](https://github.com/PlayTazUO/TazUO/pull/1268) ([TazmanianTad](https://github.com/TazmanianTad))
+* ***Feature:*** The new status gump styles now have a stat lock button beside the buff button - it opens a quick options window showing whether Strength, Dexterity and Intelligence are free to rise, free to fall or locked, with a dropdown per stat that applies a new choice to the server immediately
+* ***Feature:*** The buff gump button on every status bar now has an `Open Buff Gump` tooltip
+
 ## 12/06/26
 * ***Fix:*** A stopping Legion script no longer blocks for the full `NameAndProps` timeout when waiting on item or mobile properties - `item.NameAndProps(wait=True)` now aborts with the script like `API.ItemNameAndProps` did, since both share one implementation
 * ***Fix:*** Stopping a Legion script now reliably tears it down - a thread that exits on its own during the detach grace period no longer leaves the script stuck as a running entry that cannot be restarted, and a failure during teardown (engine shutdown, gump cleanup, stop tokens) can no longer leave the script half-detached
