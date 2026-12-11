@@ -22,38 +22,29 @@ namespace ClassicUO.Game.Managers
 
         public void Add(uint serial, uint revision, string name, string data, int namecliloc, int[] clilocs = null)
         {
-            // Preserve any LabelData that ForcedTooltipManager has accumulated for this item
-            // so server-driven OPL refreshes (which can arrive unsolicited and overwrite Data)
-            // don't wipe out our single-click-derived property text.
-            string preservedLabel = null;
-            if (_itemsProperties.TryGetValue(serial, out ItemProperty existing))
-            {
-                preservedLabel = existing.LabelData;
-            }
-
             if (!_itemsProperties.TryGetValue(serial, out ItemProperty prop))
             {
                 prop = new ItemProperty();
                 _itemsProperties[serial] = prop;
             }
 
+            // LabelData is left alone: the server's refreshes can arrive unsolicited and overwrite
+            // Data, and the single-click-derived property text must survive them.
             prop.Serial = serial;
             prop.Revision = revision;
             prop.Name = name;
             prop.Data = data;
-            prop.LabelData = preservedLabel;
             prop.NameCliloc = namecliloc;
             prop.Clilocs = clilocs;
 
-            EventSink.InvokeOPLOnReceive(null, new OPLEventArgs(serial, name, data));
+            EventSink.InvokeOPLOnReceive(null, new OPLEventArgs(serial, name, prop.MergedData));
 
             Entity ent = _world.Get(serial);
             ent?.OPLUpdated(prop);
 
             if (ent is Item item)
             {
-                item.OPLName = name;
-                item.OPLData = data;
+                SyncItem(item, prop);
                 ItemDatabaseManager.Instance.AddOrUpdateItem(item, _world);
             }
         }
@@ -99,18 +90,16 @@ namespace ClassicUO.Game.Managers
             return false;
         }
 
+        /// <summary>
+        /// The tooltip text of <paramref name="serial"/>: the server's name and the merged body
+        /// (its data plus the single-click label lines it does not already say).
+        /// </summary>
         public bool TryGetNameAndData(uint serial, out string name, out string data)
         {
             if (_itemsProperties.TryGetValue(serial, out ItemProperty p))
             {
                 name = p.Name;
-                string label = FilterRedundantLabelLines(p.LabelData, p.Data, p.Name);
-                if (string.IsNullOrEmpty(label))
-                    data = p.Data;
-                else if (string.IsNullOrEmpty(p.Data))
-                    data = label;
-                else
-                    data = p.Data + "\n" + label;
+                data = p.MergedData;
 
                 return true;
             }
@@ -118,46 +107,6 @@ namespace ClassicUO.Game.Managers
             name = data = null;
 
             return false;
-        }
-
-        // Filter LabelData lines that have become redundant against the current Name/Data.
-        // Run at read time (not write time) so we catch the case where a label was stored
-        // before the server's OPL Data fully populated — once Data fills in, the filter
-        // suppresses any line that's now duplicated.
-        private static string FilterRedundantLabelLines(string labelData, string data, string name)
-        {
-            if (string.IsNullOrEmpty(labelData)) return labelData;
-
-            bool chargeable = (data?.IndexOf("Charges", StringComparison.OrdinalIgnoreCase) ?? -1) >= 0
-                              || (name?.IndexOf("Charges", StringComparison.OrdinalIgnoreCase) ?? -1) >= 0;
-
-            var keep = new System.Text.StringBuilder();
-            foreach (string raw in labelData.Split('\n'))
-            {
-                string line = raw.Trim();
-                if (string.IsNullOrEmpty(line)) continue;
-
-                // Charge-summary lines like "[Item Identification : 124]" duplicate the
-                // "Charges:" line already in Data on chargeable items.
-                if (chargeable && line.Length >= 4 && line[0] == '[' && line[line.Length - 1] == ']' && line.Contains(':'))
-                    continue;
-
-                // Skill-fail messages like "This lock cannot be picked by normal means"
-                // sometimes ended up in LabelData on older builds. Strip them at read
-                // time so previously-polluted chests stop showing the line in their
-                // tooltip after the user upgrades. (New writes are filtered at AddLabel
-                // by the ForcedTooltipManager puzzle-detect path.)
-                if (PickedChestRegistry.IsPuzzleLockFailMessage(line))
-                    continue;
-
-                // The literal label or its bracket-stripped form is already in Name/Data.
-                if (NormalizeContains(name, line) || NormalizeContains(data, line))
-                    continue;
-
-                if (keep.Length > 0) keep.Append('\n');
-                keep.Append(line);
-            }
-            return keep.Length == 0 ? null : keep.ToString();
         }
 
         // Accumulates single-click label text into a side-cache that survives server-driven Add()
@@ -170,6 +119,9 @@ namespace ClassicUO.Game.Managers
         // state (e.g. "[Unidentified]" after the item is identified, or "Charges: 126" after a
         // charge is consumed) gets cleared on the next click instead of accumulating forever.
         private const uint LABEL_BURST_WINDOW = 250;
+
+        // How far ahead of Time.Ticks a locally bumped revision lies (ms)
+        private const uint LOCAL_REVISION_LEAD = 1500;
 
         public void AddLabel(uint serial, string labelText)
         {
@@ -186,7 +138,7 @@ namespace ClassicUO.Game.Managers
             // server can split logical lines across cliloc segments with "\n" while the
             // single-click label sends them as one string) and ignore case.
             string normalizedLabel = labelText.Replace('\n', ' ');
-            if (NormalizeContains(prop.Name, normalizedLabel) || NormalizeContains(prop.Data, normalizedLabel))
+            if (OplLabelText.NormalizeContains(prop.Name, normalizedLabel) || OplLabelText.NormalizeContains(prop.Data, normalizedLabel))
             {
                 // Skipped labels intentionally do NOT advance LastLabelTick — otherwise the
                 // next legitimate label in the same server burst would compute a tiny gap and
@@ -199,12 +151,10 @@ namespace ClassicUO.Game.Managers
             // ("Identification Charges: 124"). When the item is chargeable (Data/Name mentions
             // "Charges"), suppress the bracketed summary — it's redundant. Quality brackets
             // like "[Exceptional/Massive]" don't contain a colon, so this rule leaves them alone.
-            if (labelText.Length >= 4 && labelText[0] == '[' && labelText[labelText.Length - 1] == ']' && labelText.Contains(':'))
-            {
-                bool chargeable = (prop.Data?.IndexOf("Charges", StringComparison.OrdinalIgnoreCase) ?? -1) >= 0
-                                  || (prop.Name?.IndexOf("Charges", StringComparison.OrdinalIgnoreCase) ?? -1) >= 0;
-                if (chargeable) return;
-            }
+            if (OplLabelText.IsChargeSummary(labelText) && OplLabelText.IsChargeable(prop.Name, prop.Data))
+                return;
+
+            string mergedBefore = prop.MergedData;
 
             bool newBurst = string.IsNullOrEmpty(prop.LabelData)
                             || (Time.Ticks - prop.LastLabelTick) > LABEL_BURST_WINDOW;
@@ -222,17 +172,45 @@ namespace ClassicUO.Game.Managers
                 return;
             }
 
+            // Always advanced, even when the merged text turns out unchanged below: the next
+            // label of this burst must see a short gap, or it would replace this one.
             prop.LastLabelTick = Time.Ticks;
 
-            // Bump revision into the near future so Tooltip.Draw re-reads. The next genuine
-            // server-driven Add() will still take precedence by overwriting Revision.
-            prop.Revision = Time.Ticks + 1500;
+            // A re-ask whose answer repeats what is already shown (the chest glow asks again
+            // every 500 ms while undecided) must not wake the tooltip, the appraisal cache,
+            // the OPL event or the item database.
+            if (string.Equals(mergedBefore, prop.MergedData, StringComparison.Ordinal))
+                return;
 
-            EventSink.InvokeOPLOnReceive(null, new OPLEventArgs(serial, prop.Name, string.IsNullOrEmpty(prop.Data) ? prop.LabelData : prop.Data + "\n" + prop.LabelData));
+            BumpRevision(prop);
+
+            EventSink.InvokeOPLOnReceive(null, new OPLEventArgs(serial, prop.Name, prop.MergedData));
 
             Item item = _world.Items.Get(serial);
             if (item != null)
+            {
+                SyncItem(item, prop);
                 ItemDatabaseManager.Instance.AddOrUpdateItem(item, _world);
+            }
+        }
+
+        // The revision a local change to the merged text gets: a little ahead of the clock so
+        // Tooltip.Draw re-reads, and never the value it replaces, since a revision is what
+        // readers compare to learn that the text changed (Time.Ticks moves once a frame, and a
+        // label can follow the name that created the entry within the same one). The next
+        // server-driven Add() overwrites it with the server's.
+        private static void BumpRevision(ItemProperty prop)
+        {
+            uint revision = Time.Ticks + LOCAL_REVISION_LEAD;
+            prop.Revision = revision == prop.Revision ? revision + 1 : revision;
+        }
+
+        // Every write to Item.OPLName/OPLData goes through here, so the item's copy (grid
+        // search, autoloot, scavenger, item database, scripts) always reads what the tooltip shows.
+        private static void SyncItem(Item item, ItemProperty prop)
+        {
+            item.OPLName = prop.Name;
+            item.OPLData = prop.MergedData;
         }
 
         // In Mani Ylem mod: drop the lines a fresh click answer no longer carries (a
@@ -280,43 +258,15 @@ namespace ClassicUO.Game.Managers
             if (!changed)
                 return;
 
-            p.Revision = Time.Ticks + 1500;   // as AddLabel: the tooltip re-reads
+            BumpRevision(p);   // as AddLabel: the tooltip re-reads
             if (_world.Items.Get(serial) is Item item)
-            {
-                item.OPLName = p.Name;
-                item.OPLData = p.Data;
-            }
-        }
-
-        private static bool NormalizeContains(string haystack, string needle)
-        {
-            if (string.IsNullOrEmpty(haystack) || string.IsNullOrEmpty(needle))
-                return false;
-            string h = haystack.Replace('\n', ' ').Replace("<br>", " ");
-            if (h.IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0)
-                return true;
-            // The shard often sends bracketed summary labels like "[Lizardman Slaughter]" or
-            // "[Item Identification : 124]" where the unbracketed property already appears in
-            // Data ("Lizardman Slaughter") or Name. Try matching the bracket-stripped form too.
-            string trimmedNeedle = needle.Trim();
-            if (trimmedNeedle.Length >= 2 && trimmedNeedle[0] == '[' && trimmedNeedle[trimmedNeedle.Length - 1] == ']')
-            {
-                string inner = trimmedNeedle.Substring(1, trimmedNeedle.Length - 2).Trim();
-                if (inner.Length > 0 && h.IndexOf(inner, StringComparison.OrdinalIgnoreCase) >= 0)
-                    return true;
-            }
-            return false;
+                SyncItem(item, p);
         }
 
         // Case-insensitive substring probe across every text source we hold for an item:
-        // the server's Name and Data, plus the single-click LabelData side-cache.
-        //
-        // Deliberately NOT routed through TryGetNameAndData: that runs
-        // FilterRedundantLabelLines, which splits and rebuilds the label text on every
-        // call. Callers here are per-frame render paths (one per visible container slot),
-        // so this walks the raw fields instead — three IndexOf scans, zero allocation.
-        // Checking LabelData pre-filter is also strictly correct: the filter only drops
-        // lines already present in Name/Data, and both of those are searched anyway.
+        // the server's Name and Data, plus the single-click LabelData side-cache. Searches the
+        // raw fields, so a label line the merged text hides as redundant is still found; both
+        // fields it repeats are searched anyway.
         public bool ContainsText(uint serial, string needle)
         {
             if (string.IsNullOrEmpty(needle))
@@ -396,12 +346,20 @@ namespace ClassicUO.Game.Managers
             return null;
         }
 
-        public void Remove(uint serial) => _itemsProperties.Remove(serial);
+        public void Remove(uint serial)
+        {
+            _itemsProperties.Remove(serial);
+            ForcedTooltipManager.Forget(serial);
+        }
 
-        public void Clear() => _itemsProperties.Clear();
+        public void Clear()
+        {
+            _itemsProperties.Clear();
+            ForcedTooltipManager.ForgetAll();
+        }
     }
 
-    public class ItemProperty
+    public partial class ItemProperty
     {
         public bool IsEmpty => string.IsNullOrEmpty(Name) && string.IsNullOrEmpty(Data) && string.IsNullOrEmpty(LabelData);
         public string Data;

@@ -37,13 +37,21 @@ namespace ClassicUO.Game.Managers
             GameActions.SingleClick(world, serial);
         }
 
+        /// <summary>
+        /// Forgets the single-click request made for <paramref name="serial"/>, which left the world.
+        /// </summary>
+        public static void Forget(uint serial) => _requestedSingleClick.Remove(serial);
+
+        /// <summary>Forgets every pending single-click request, as the world is cleared.</summary>
+        public static void ForgetAll() => _requestedSingleClick.Clear();
+
         public static bool IsObjectTextRequested(World world, Entity parent, string text, ushort hue)
         {
             if (parent == null || (world.ClientFeatures.TooltipsEnabled && !ForceMerge)) return false;
 
-            if (!_requestedSingleClick.ContainsKey(parent.Serial)) return false;
+            if (!_requestedSingleClick.TryGetValue(parent.Serial, out long windowEnd)) return false;
 
-            if (Time.Ticks > _requestedSingleClick[parent.Serial])
+            if (Time.Ticks > windowEnd)
             {
                 _requestedSingleClick.Remove(parent.Serial);
                 return false;
