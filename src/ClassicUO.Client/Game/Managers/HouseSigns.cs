@@ -26,11 +26,10 @@ namespace ClassicUO.Game.Managers
         private const ushort HUE = 88;
         /// <summary>A harp played well: a friendly note, not the rares' chime. 0 for silence.</summary>
         private const ushort SOUND = 0x45;
-        /// <summary>One note at most this often, so riding through a housing area gives one.</summary>
-        private const uint SOUND_GAP_MS = 4000;
+
+        private static readonly MarkVoice Voice = new(HUE, SOUND, "A new house \u00B7 {0} \u00B7 now on your map", "A house renamed \u00B7 {0} \u2192 {1}");
 
         private static readonly HashSet<uint> _signs = new();
-        private static uint _lastSound;
 
         /// <summary>
         /// Sign art: a tile named a sign, or anything in the range a house sign can be
@@ -66,7 +65,7 @@ namespace ClassicUO.Game.Managers
             _signs.Add(item.Serial);
             string name = NameOf(first, data);
             if (name != null)
-                Note(world, item.X, item.Y, world.MapIndex, name);
+                MapMarks.Announce(world, FILE, item.X, item.Y, name, MARKER_COLOR, Voice);
             return true;
         }
 
@@ -93,24 +92,6 @@ namespace ClassicUO.Game.Managers
                     return line;
             }
             return null;
-        }
-
-        private static void Note(World world, int x, int y, int map, string name)
-        {
-            switch (MapMarks.Note(FILE, x, y, map, name, MARKER_COLOR, out string old))
-            {
-                case MapMarks.Outcome.New:
-                    if (SOUND != 0 && Time.Ticks - _lastSound >= SOUND_GAP_MS)
-                    {
-                        _lastSound = Time.Ticks;
-                        Client.Game.Audio?.PlaySound(SOUND);
-                    }
-                    GameActions.Print(world, "\u203B A new house \u00B7 " + name + " \u00B7 now on your map", HUE);
-                    break;
-                case MapMarks.Outcome.Renamed:
-                    GameActions.Print(world, "\u203B A house renamed \u00B7 " + old + " \u2192 " + name, HUE);
-                    break;
-            }
         }
 
         public static void Clear() => _signs.Clear();

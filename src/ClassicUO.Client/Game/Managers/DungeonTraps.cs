@@ -79,8 +79,8 @@ namespace ClassicUO.Game.Managers
         private const ushort HUE = 33;
         /// <summary>Looked for this often; traps don't move, fields come and go with a spell.</summary>
         private const uint SCAN_MS = 250;
-        /// <summary>One sound at most this often, so a corridor of spikes rings once.</summary>
-        private const uint SOUND_GAP_MS = 4000;
+        /// <summary>The sound a new trap makes (the shared gap in <see cref="MapMarks"/> keeps a corridor of spikes to one).</summary>
+        private const int SOUND = 0x055;
         /// <summary>A trap this far off is not worth a draw.</summary>
         public const int RANGE = 24;
 
@@ -138,7 +138,7 @@ namespace ClassicUO.Game.Managers
 
         private static readonly List<Trap> _traps = new();
         private static readonly HashSet<uint> _noted = new();
-        private static uint _scannedAt, _lastSound;
+        private static uint _scannedAt;
         private static int _map = -1;
 
         /// <summary>The traps near the player at the last scan.</summary>
@@ -202,16 +202,8 @@ namespace ClassicUO.Game.Managers
 
         private static void Note(World world, Item item, TrapArt art)
         {
-            if (!_noted.Add(item.Serial))
-                return;
-            if (MapMarks.Note(FILE, item.X, item.Y, world.MapIndex, art.Label, MAP_COLOR, out _) != MapMarks.Outcome.New)
-                return;
-            if (_lastSound == 0 || Time.Ticks - _lastSound >= SOUND_GAP_MS)
-            {
-                _lastSound = Time.Ticks;
-                Client.Game.Audio?.PlaySound(0x055);
-            }
-            GameActions.Print(world, "※ " + art.Label + " · now on your map", HUE);
+            if (_noted.Add(item.Serial))
+                MapMarks.Announce(world, FILE, item.X, item.Y, art.Label, MAP_COLOR, new MarkVoice(HUE, SOUND));
         }
 
         public static void Clear()
