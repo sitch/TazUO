@@ -51,8 +51,10 @@ namespace ClassicUO.Game.Managers
         internal const float CURSOR_SEC = 30f;
         /// <summary>Hints wait for the player to stand this long, so a walk costs nothing.</summary>
         private const uint HINT_WAIT_MS = 600;
-        /// <summary>With no cursor the verdicts only drift with doors and people: judged this seldom.</summary>
+        /// <summary>With no cursor the verdicts only drift with doors and people: judged no oftener than this when something moved.</summary>
         private const uint HINT_REFRESH_MS = 1500;
+        /// <summary>How often the surroundings are looked over for a change while hinting.</summary>
+        private const uint HINT_SCAN_MS = 250;
         /// <summary>Magery below this can't cast the 3rd circle often enough to want the hints.</summary>
         private const float HINT_MAGERY = 30f;
         private const int MAGERY = 25;
@@ -121,6 +123,8 @@ namespace ClassicUO.Game.Managers
         private readonly Dictionary<(int x, int y), List<(int z, bool only)>> _levels = new();
         private (int x, int y, int z, int map) _at;
         private uint _judgedAt, _floodedAt;
+        /// <summary>Redoes the hints when what stands about the player (<see cref="Surroundings"/>) has changed.</summary>
+        private readonly TeleportChangeGate _hintGate = new(HINT_SCAN_MS, HINT_REFRESH_MS);
         private bool _valid;
 
         private List<TeleportClimbs.Climb> _climbs = new();
@@ -136,7 +140,9 @@ namespace ClassicUO.Game.Managers
         private (uint serial, int x, int y, int z, ushort graphic) _targetBefore;
         private Attempt _attempt;
 
-        private TeleportTargets() { }
+        private readonly Func<ulong> _readSurroundings;
+
+        private TeleportTargets() => _readSurroundings = () => Surroundings(_world);
 
         public IReadOnlyList<Destination> Destinations => _destinations;
 
@@ -265,18 +271,20 @@ namespace ClassicUO.Game.Managers
             var at = (world.Player.X, world.Player.Y, world.Player.Z, world.Map.Index);
             bool moved = !_valid || at != _at;
 
-            if (!_valid || at != _at)
+            if (moved)
             {
                 _at = at;
-                Flood();
-                Judge();
+                Refresh(world);
+            }
+            else if (Hinting)
+            {
+                RefreshHints(world);
             }
             else if (Time.Ticks - _floodedAt > FLOOD_MS)
             {
-                Flood();
-                Judge();
+                Refresh(world);
             }
-            else if (Time.Ticks - _judgedAt > (Hinting ? HINT_REFRESH_MS : REFRESH_MS))
+            else if (Time.Ticks - _judgedAt > REFRESH_MS)
             {
                 Judge();
             }
@@ -286,6 +294,61 @@ namespace ClassicUO.Game.Managers
             SearchClimbs(moved);
 
             return true;
+        }
+
+        private void Refresh(World world)
+        {
+            Flood();
+            Judge();
+            if (Hinting)
+                _hintGate.Accept(Surroundings(world));
+        }
+
+        /// <summary>
+        /// With no cursor the verdicts change only when something near moves, opens or appears, so the
+        /// surroundings are looked over (cheaply, <see cref="HINT_SCAN_MS"/>) and the verdicts redone,
+        /// no oftener than <see cref="HINT_REFRESH_MS"/>, only when they differ (<see cref="TeleportChangeGate"/>).
+        /// </summary>
+        private void RefreshHints(World world)
+        {
+            if (_hintGate.Due(Time.Ticks, _judgedAt, _readSurroundings))
+                Refresh(world);
+        }
+
+        /// <summary>
+        /// The things the verdicts and the walk depend on, as one number: every item on the ground and every
+        /// creature within the flood's reach, by serial, tile and look (a door opening changes its graphic).
+        /// A sum of per-thing hashes, so it does not depend on the order the world holds them in.
+        /// </summary>
+        private static ulong Surroundings(World world)
+        {
+            int px = world.Player.X, py = world.Player.Y;
+            ulong sum = 0;
+
+            foreach (Item item in world.Items.Values)
+            {
+                if (item.OnGround && !item.IsDestroyed && Math.Abs(item.X - px) <= FLOOD_RADIUS && Math.Abs(item.Y - py) <= FLOOD_RADIUS)
+                    sum += Hash(item.Serial, item.X, item.Y, item.Z, item.Graphic);
+            }
+
+            foreach (Mobile mobile in world.Mobiles.Values)
+            {
+                if (!mobile.IsDestroyed && Math.Abs(mobile.X - px) <= FLOOD_RADIUS && Math.Abs(mobile.Y - py) <= FLOOD_RADIUS)
+                    sum += Hash(mobile.Serial, mobile.X, mobile.Y, mobile.Z, 0);
+            }
+
+            return sum;
+        }
+
+        internal static ulong Hash(uint serial, int x, int y, int z, int look)
+        {
+            ulong h = serial;
+            h = h * 0x100000001B3UL + (uint)x;
+            h = h * 0x100000001B3UL + (uint)y;
+            h = h * 0x100000001B3UL + (uint)(z + 128);
+            h = h * 0x100000001B3UL + (uint)look;
+            h *= 0x9E3779B97F4A7C15UL;
+            return h ^ (h >> 31);
         }
 
         /// <summary>
