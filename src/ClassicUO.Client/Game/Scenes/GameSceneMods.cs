@@ -33,7 +33,7 @@ namespace ClassicUO.Game.Scenes
             TreasureMaps.Clear();
             TeleportTargets.Instance.Reset();
             _teleportTargets = false;
-            // Block grid reset goes here (integrator).
+            UnloadBlockGrid();
         }
 
         /// <summary>Once a frame, in <see cref="Update"/>.</summary>

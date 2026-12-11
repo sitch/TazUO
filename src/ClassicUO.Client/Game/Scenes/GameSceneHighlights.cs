@@ -223,7 +223,7 @@ namespace ClassicUO.Game.Scenes
 
             if (_highlightMarks.Count > 0 || _mobileMarks.Count > 0)
             {
-                Texture2D plate = SolidColorTextureCache.GetTexture(new Color(0x0d, 0x10, 0x17));
+                Texture2D plate = SolidColorTextureCache.GetTexture(LabelPlate);
                 var plateHue = new Vector3(0, 0, 0.72f);
                 var ruleHue = new Vector3(0, 0, 1f);
 

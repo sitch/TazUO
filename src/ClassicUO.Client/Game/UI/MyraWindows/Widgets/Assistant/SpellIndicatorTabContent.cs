@@ -175,12 +175,13 @@ public static class SpellIndicatorTabContent
             row++;
 
             grid.AddWidget(new MyraLabel("Cast Time:", MyraLabel.TextStyle.P), row, 0);
-            var castTimeBox = new MyraInputBox { Text = spell.CastTime.ToString(), MinWidth = 100 };
+            // The player's own time: with the shard's timings on, CastTime reads the shard's.
+            var castTimeBox = new MyraInputBox { Text = spell.SavedCastTime.ToString(), MinWidth = 100 };
             castTimeBox.TextChangedByUser += (_, _) =>
             {
                 if (double.TryParse(castTimeBox.Text, out double v))
                 {
-                    spell.CastTime = Math.Max(0.0, v);
+                    spell.SavedCastTime = Math.Max(0.0, v);
                     Save();
                 }
             };

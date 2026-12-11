@@ -966,12 +966,10 @@ namespace ClassicUO.Game.Managers
         // RunUO names a map by level (clilocs 1041510-1041521, 1063452-3): "a tattered,
         // adeptly drawn treasure map" until decoded, "an adeptly drawn treasure map"
         // after, and adds "for somewhere in Felucca" and, once dug, "completed by
-        // <name>". The art (0x14EB/0x14EC) is every map's, so the name decides.
-        internal static readonly string[] TreasureLevelWords =
-            { "youthful", "plainly", "expertly", "adeptly", "cleverly", "deviously", "ingeniously" };
-
+        // <name>". The art (0x14EB/0x14EC) is every map's, so the name decides
+        // (the words are TreasureMaps.LevelWords).
         private static readonly Regex TreasureLevelWord = new(
-            @"\b(" + string.Join("|", TreasureLevelWords) + @")\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+            @"\b(" + string.Join("|", TreasureMaps.LevelWords) + @")\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         private static readonly Regex TreasureLevelNumber = new(@"level\s*(\d)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
         private static readonly Regex TreasureFacet = new(@"for somewhere in (\w+)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
@@ -989,7 +987,7 @@ namespace ClassicUO.Game.Managers
             {
                 Match m = TreasureLevelNumber.Match(text);
                 if (m.Success)
-                    r.MapLevel = Math.Min(m.Groups[1].Value[0] - '0', TreasureLevelWords.Length - 1);
+                    r.MapLevel = Math.Min(m.Groups[1].Value[0] - '0', TreasureMaps.LevelWords.Length - 1);
             }
             r.MapTattered = text.IndexOf("tattered", StringComparison.OrdinalIgnoreCase) >= 0;
             r.MapCompleted = text.IndexOf("completed by", StringComparison.OrdinalIgnoreCase) >= 0;
@@ -1004,9 +1002,9 @@ namespace ClassicUO.Game.Managers
             foreach (ValueMatch match in TreasureLevelWord.EnumerateMatches(text))
             {
                 ReadOnlySpan<char> word = text.AsSpan(match.Index, match.Length);
-                for (int i = 0; i < TreasureLevelWords.Length; i++)
+                for (int i = 0; i < TreasureMaps.LevelWords.Length; i++)
                 {
-                    if (word.Equals(TreasureLevelWords[i], StringComparison.OrdinalIgnoreCase))
+                    if (word.Equals(TreasureMaps.LevelWords[i], StringComparison.OrdinalIgnoreCase))
                     {
                         if (level < 0 || i < level) level = i;
                         break;
