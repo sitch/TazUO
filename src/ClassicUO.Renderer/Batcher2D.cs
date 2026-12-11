@@ -1245,11 +1245,17 @@ namespace ClassicUO.Renderer
             float layerDepth,
             // Optional second stop for a vertical gradient along the outline: the top
             // edge renders outlineColor, the bottom outlineColorEnd, interpolated
-            // between. Null means a flat single-color outline, as before.
-            Vector3? outlineColorEnd = null
+            // between. Null means a flat single-color outline.
+            Vector3? outlineColorEnd = null,
+            // Texels of room added on each side of the quad, for a sprite that fills its
+            // source rectangle and would otherwise lose the outline at its edge. The atlas
+            // isn't padded, so the room may sample a neighbouring sprite; the shader
+            // discards on opaque samples, so the worst case is no improvement.
+            float outlinePad = 0f
         )
         {
             float sourceX, sourceY, sourceW, sourceH;
+            float destPerTexelX = scale.X, destPerTexelY = scale.Y;
             if (sourceRectangle.HasValue)
             {
                 sourceX = sourceRectangle.Value.X / (float)texture.Width;
@@ -1269,24 +1275,11 @@ namespace ClassicUO.Renderer
                 scale.Y *= texture.Height;
             }
 
-            // Expand the dest quad and source UV by OUTLINE_PAD pixels on each side so the
-            // outline shader has room to draw at edges where the source sprite fills its
-            // UV rect with no transparent margin (otherwise the outline gets clipped on
-            // those edges — visible on larger containers / multi-tile statics).
-            // The atlas isn't padded, so the expanded sample area may fall on an adjacent
-            // sprite; the shader discards on opaque samples, so the worst case is "no
-            // improvement", not a visual artifact.
-            const float OUTLINE_PAD = 1f;
-            float padU = OUTLINE_PAD / (float)texture.Width;
-            float padV = OUTLINE_PAD / (float)texture.Height;
-            sourceX -= padU;
-            sourceY -= padV;
-            sourceW += 2f * padU;
-            sourceH += 2f * padV;
-            position.X -= OUTLINE_PAD;
-            position.Y -= OUTLINE_PAD;
-            scale.X += 2f * OUTLINE_PAD;
-            scale.Y += 2f * OUTLINE_PAD;
+            if (outlinePad > 0f)
+            {
+                OutlinePadding.Expand(ref sourceX, ref sourceW, ref position.X, ref scale.X, outlinePad, texture.Width, destPerTexelX);
+                OutlinePadding.Expand(ref sourceY, ref sourceH, ref position.Y, ref scale.Y, outlinePad, texture.Height, destPerTexelY);
+            }
 
             AddSprite
             (
@@ -1347,21 +1340,6 @@ namespace ClassicUO.Renderer
                 destW *= texture.Width;
                 destH *= texture.Height;
             }
-
-            // See sibling DrawOutlined overload for the OUTLINE_PAD rationale —
-            // expanding both dest and source UV by 1px gives the shader room to
-            // draw the outline at sprite edges that touch the source-rect bounds.
-            const float OUTLINE_PAD = 1f;
-            float padU = OUTLINE_PAD / (float)texture.Width;
-            float padV = OUTLINE_PAD / (float)texture.Height;
-            sourceX -= padU;
-            sourceY -= padV;
-            sourceW += 2f * padU;
-            sourceH += 2f * padV;
-            position.X -= OUTLINE_PAD;
-            position.Y -= OUTLINE_PAD;
-            destW += 2f * OUTLINE_PAD;
-            destH += 2f * OUTLINE_PAD;
 
             AddSprite
             (

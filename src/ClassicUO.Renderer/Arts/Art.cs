@@ -44,9 +44,9 @@ namespace ClassicUO.Renderer.Arts
         public ref readonly SpriteInfo GetArt(uint idx)
             => ref Get(idx + 0x4000);
 
-        // Indices already reported as missing, so the warning is emitted once rather
-        // than once per frame per on-screen tile.
-        private readonly HashSet<uint> _missingArtLogged = new HashSet<uint>();
+        // Indices whose art is absent from the MULs: reported once, and not loaded again
+        // every frame the tile is on screen.
+        private readonly HashSet<uint> _missingArt = new HashSet<uint>();
         public ArtInfo GetArtPixels(uint idx)
         {
             uint artIdx = idx + 0x4000;
@@ -207,6 +207,9 @@ namespace ClassicUO.Renderer.Arts
 
             if (spriteInfo.Texture == null)
             {
+                if (_missingArt.Contains(idx))
+                    return ref Get(0);
+
                 Profiler.EnterContext("ArtLoad");
 
                 try
@@ -218,13 +221,14 @@ namespace ClassicUO.Renderer.Arts
                         // Trying to load a texture that does not exist in the client MULs.
                         // Degrade gracefully; only crash if not even the fallback ItemID exists.
                         //
-                        // Logged ONCE PER INDEX, at Warn. A shard that references art absent
+                        // Logged ONCE PER INDEX, at Warn, and remembered so the load is not
+                        // retried either. A shard that references art absent
                         // from these MULs re-hits this every frame the tile is on screen —
                         // one missing land tile produced 11,518 identical Error lines in a
                         // single session here and was a large part of a 3 GB log. The
                         // condition is a data mismatch, not a per-frame failure, so it only
                         // needs saying once.
-                        if (_missingArtLogged.Add(idx))
+                        if (_missingArt.Add(idx))
                         {
                             Log.Warn(
                                 $"Texture not found for sprite: idx: {idx}" +

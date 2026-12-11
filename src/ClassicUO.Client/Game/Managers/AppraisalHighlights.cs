@@ -72,12 +72,18 @@ namespace ClassicUO.Game.Managers
         /// outline runs from the warning colour into the item's own, and its label
         /// follows the warning's.
         /// </summary>
-        public static bool TryLook(World world, Item item, out HighlightLook look)
+        public static bool TryLook(World world, Item item, out HighlightLook look) =>
+            TryLook(world, item, ItemAppraisal.Enabled ? Loose(world, item) : LoosePlace.None, out look);
+
+        /// <summary>
+        /// <see cref="TryLook(World, Item, out HighlightLook)"/> for a caller that has
+        /// already asked <see cref="Loose"/>, so a frame doesn't ask it twice.
+        /// </summary>
+        public static bool TryLook(World world, Item item, LoosePlace place, out HighlightLook look)
         {
             look = default;
             if (!ItemAppraisal.Enabled)
                 return false;
-            LoosePlace place = Loose(world, item);
             if (!Wins(place))
                 _warned.Remove(item.Serial);   // locked again or carried off: warn afresh next time
             // A secret door, a switch: fixed, so never loose, and no appraisal says more.
@@ -134,7 +140,7 @@ namespace ClassicUO.Game.Managers
             if (style.Alpha <= 0f && style.Xray <= 0f)
                 return false;
             Color c = style.Color;
-            float alpha = style.Alpha * (style.Pulse ? AppraisalPalette.Pulse(Time.Ticks) : 1f);
+            float alpha = style.CurrentAlpha();
             look.Top = new Color(c.R, c.G, c.B, (byte)(255 * alpha));
             look.Weight = style.Weight;
             look.Xray = style.Xray;
@@ -308,6 +314,44 @@ namespace ClassicUO.Game.Managers
         /// </summary>
         internal static uint HouseAt(World world, int x, int y, int inset)
         {
+            RefreshHouseRects(world);
+            foreach (HouseRect house in _houseRects)
+            {
+                if (x >= house.MinX + inset && x <= house.MaxX - inset
+                    && y >= house.MinY + inset && y <= house.MaxY - inset)
+                    return house.Serial;
+            }
+            return 0;
+        }
+
+        private readonly struct HouseRect
+        {
+            public readonly uint Serial;
+            public readonly int MinX, MinY, MaxX, MaxY;
+
+            public HouseRect(uint serial, int minX, int minY, int maxX, int maxY)
+            {
+                Serial = serial;
+                MinX = minX;
+                MinY = minY;
+                MaxX = maxX;
+                MaxY = maxY;
+            }
+        }
+
+        // Every loose item asks which house it lies in, two or three times a frame, so the
+        // footprints are gathered once a frame rather than looked up house by house per item.
+        private static readonly List<HouseRect> _houseRects = new();
+        private static uint _houseRectsTick = uint.MaxValue;
+        private static World _houseRectsWorld;
+
+        private static void RefreshHouseRects(World world)
+        {
+            if (_houseRectsTick == Time.Ticks && ReferenceEquals(_houseRectsWorld, world))
+                return;
+            _houseRectsTick = Time.Ticks;
+            _houseRectsWorld = world;
+            _houseRects.Clear();
             foreach (House house in world.HouseManager.Houses)
             {
                 if (house.Components.Count > 0 && house.Components[0].IsMovable)
@@ -316,11 +360,8 @@ namespace ClassicUO.Game.Managers
                 if (found == null || !found.MultiInfo.HasValue)
                     continue;
                 Rectangle m = found.MultiInfo.Value;   // offsets: X/Y the min, Width/Height the max
-                if (x >= found.X + m.X + inset && x <= found.X + m.Width - inset
-                    && y >= found.Y + m.Y + inset && y <= found.Y + m.Height - inset)
-                    return house.Serial;
+                _houseRects.Add(new HouseRect(house.Serial, found.X + m.X, found.Y + m.Y, found.X + m.Width, found.Y + m.Height));
             }
-            return 0;
         }
 
         private static uint _playerHouse;
@@ -357,7 +398,7 @@ namespace ClassicUO.Game.Managers
                 return false;
 
             GradeStyle style = AppraisalPalette.Grade(grade);
-            float alpha = style.Alpha * (style.Pulse ? AppraisalPalette.Pulse(Time.Ticks) : 1f);
+            float alpha = style.CurrentAlpha();
             Color c = style.Color;
             look.Top = new Color(c.R, c.G, c.B, (byte)(255 * alpha));
             look.Grade = grade;
@@ -423,7 +464,7 @@ namespace ClassicUO.Game.Managers
             look = default;
             ItemAppraisal.Result r = ItemAppraisal.Appraise(world, item.Serial);
 
-            Color? top = r.Outline ?? r.WandColor;
+            Color? top = r.BorderColor;
             if (!top.HasValue && !r.Exceptional)
                 return false;
 
@@ -431,7 +472,7 @@ namespace ClassicUO.Game.Managers
             if (r.Rare)
             {
                 GradeStyle style = AppraisalPalette.Grade(r.Grade);
-                float alpha = style.Alpha * (style.Pulse ? AppraisalPalette.Pulse(Time.Ticks) : 1f);
+                float alpha = style.CurrentAlpha();
 
                 look.Grade = r.Grade;
                 look.Weight = style.Weight;
@@ -467,7 +508,7 @@ namespace ClassicUO.Game.Managers
             }
             else
             {
-                look.Top = top ?? AppraisalPalette.Exceptional;
+                look.Top = r.SurfaceOutline.Value;
                 look.Xray = top.HasValue ? LootXray : 0f;
                 if (r.BorderTier >= 5 && (r.Kind == AppraisalKind.Weapon || r.Kind == AppraisalKind.Armor))
                     look.Weight = 2;
@@ -475,8 +516,7 @@ namespace ClassicUO.Game.Managers
 
             // Exceptional rides the lower edge of a tier or unidentified outline: an
             // exceptional Ruin weapon is white into copper, a plain Ruin one white.
-            if (r.Exceptional && top.HasValue && !look.Bottom.HasValue)
-                look.Bottom = AppraisalPalette.Exceptional;
+            look.Bottom ??= r.ExceptionalEdge;
 
             return true;
         }
@@ -538,10 +578,20 @@ namespace ClassicUO.Game.Managers
             GameActions.Print(world, "◆ " + what + " · " + (look.Name ?? "item"), look.LabelHue != 0 ? look.LabelHue : (ushort)33);
         }
 
+        /// <summary>Forgets what this world's serials were announced, warned of or marked for.</summary>
         public static void ResetSession()
         {
             _announced.Clear();
             _warned.Clear();
+            _rareMarked.Clear();
+            _rareChecked.Clear();
+            _lastChime = 0;
+            _playerHouse = 0;
+            _playerHouseTick = 0;
+            _playerHouseAt = (-1, -1);
+            _houseRects.Clear();
+            _houseRectsTick = uint.MaxValue;
+            _houseRectsWorld = null;
         }
     }
 }

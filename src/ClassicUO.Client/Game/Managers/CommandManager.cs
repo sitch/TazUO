@@ -247,43 +247,7 @@ namespace ClassicUO.Game.Managers
 
             Register("animbrowser", (s) => { UIManager.Add(new AnimBrowser(_world)); });
 
-            // Temporary — outline legibility comparison board. Delete alongside OutlineLabGump
-            // once the visual language is settled.
-            Register("outlinelab", (s) => { UIManager.Add(new UI.Gumps.OutlineLabGump(_world)); });
-
-            // Temporary diagnostic: dump appraisal state for every item whose graphic is
-            // in the rares list, so a mismatch between "is a rare graphic" and "resolved
-            // as rare" is visible instead of guessed at.
-            Register("appraise", (s) =>
-            {
-                var sb = new System.Text.StringBuilder();
-                int n = 0;
-                foreach (var kv in _world.Items)
-                {
-                    GameObjects.Item it = kv.Value;
-                    if (it == null || it.IsDestroyed) continue;
-                    bool gfxRare = AppraisalPalette.IsRare(it.Graphic);
-                    ItemAppraisal.Result r = ItemAppraisal.Appraise(_world, it.Serial);
-                    if (!gfxRare && !r.Rare) continue;
-                    bool opl = _world.OPL.TryGetNameAndData(it.Serial, out string nm, out _);
-                    sb.AppendFormat(
-                        "0x{0:X8} gfx=0x{1:X4} gfxRare={2} rare={3} grade={4} resultGfx=0x{5:X4} outline={6} kind={7} opl={8} crate={9} seed={10}/{11}/{12} bonus={13} label={14} flags={16} fixed={17} name={15}\n",
-                        it.Serial, it.Graphic, gfxRare, r.Rare, r.Grade, r.Graphic,
-                        r.Outline.HasValue, r.Kind, opl, r.RareContainer,
-                        r.SeedColor ?? r.Bonsai ?? "", r.SeedTier, r.PlantType,
-                        r.BonusLabel ?? "", r.Label ?? "", nm ?? "", it.Flags, r.Fixed);
-                    n++;
-                }
-                sb.AppendFormat("enabled={0} paletteCount={1}\n",
-                    ItemAppraisal.Enabled, AppraisalPalette.RareGraphicCount);
-                try
-                {
-                    System.IO.File.WriteAllText(System.IO.Path.Combine(
-                        CUOEnviroment.ExecutablePath, "Data", "Client", "appraise_dump.txt"), sb.ToString());
-                    GameActions.Print(_world, $"appraise: wrote {n} rows to Data/Client/appraise_dump.txt");
-                }
-                catch (System.Exception ex) { GameActions.Print(_world, "appraise failed: " + ex.Message); }
-            });
+            AppraisalCommands.Register(_world, Register);
 
             Register("syncfps", (_) =>
             {

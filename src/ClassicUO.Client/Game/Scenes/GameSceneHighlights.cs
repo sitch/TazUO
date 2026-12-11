@@ -46,9 +46,6 @@ namespace ClassicUO.Game.Scenes
         private readonly List<uint> _culledCandidates = new();
         private uint _culledScanAt;
         private readonly Dictionary<(int x, int y), int> _labelStack = new();
-        private readonly Dictionary<(string text, ushort hue), (RenderedText rt, uint used)> _highlightLabels = new();
-        private readonly List<(string, ushort)> _labelScratch = new();
-        private uint _highlightFrame;
 
         // Things the depth buffer wrote nearer than an outline: walls, roofs, trees.
         // Greater passes exactly where the outline was hidden, and never writes, so the
@@ -124,7 +121,7 @@ namespace ClassicUO.Game.Scenes
             _highlightMarks.Clear();
             _mobileMarks.Clear();
             _highlightDrawn.Clear();
-            _highlightFrame++;
+            HighlightLabels.BeginFrame();
         }
 
         /// <summary>
@@ -272,28 +269,9 @@ namespace ClassicUO.Game.Scenes
                 }
             }
 
-            // Drop labels unused for a few seconds.
-            if (_highlightFrame % 120 == 0 && _highlightLabels.Count > 0)
-            {
-                _labelScratch.Clear();
-                foreach (var kv in _highlightLabels)
-                    if (_highlightFrame - kv.Value.used > 240)
-                        _labelScratch.Add(kv.Key);
-                foreach (var key in _labelScratch)
-                {
-                    _highlightLabels[key].rt.Destroy();
-                    _highlightLabels.Remove(key);
-                }
-            }
+            HighlightLabels.Sweep();
         }
 
-        private RenderedText HighlightLabel(string text, ushort hue)
-        {
-            if (!_highlightLabels.TryGetValue((text, hue), out var entry) || entry.rt.IsDestroyed)
-                entry.rt = RenderedText.Create(text, hue, 0xFF, true, FontStyle.BlackBorder);
-            entry.used = _highlightFrame;
-            _highlightLabels[(text, hue)] = entry;
-            return entry.rt;
-        }
+        private static RenderedText HighlightLabel(string text, ushort hue) => HighlightLabels.Get(text, hue);
     }
 }
