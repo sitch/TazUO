@@ -15,7 +15,8 @@ namespace ClassicUO.Game.Managers
     ///
     /// A house the marker file (<see cref="FILE"/>, through <see cref="MapMarks"/>)
     /// doesn't know yet gets a marker at its sign and a soft journal line with a harp
-    /// note; a renamed one has its marker renamed.
+    /// note; a renamed one has its marker renamed. A sign is known once its house is noted,
+    /// and asked again every <see cref="RECHECK_MS"/> so a rename is seen.
     /// </summary>
     internal static class HouseSigns
     {
@@ -26,10 +27,13 @@ namespace ClassicUO.Game.Managers
         private const ushort HUE = 88;
         /// <summary>A harp played well: a friendly note, not the rares' chime. 0 for silence.</summary>
         private const ushort SOUND = 0x45;
+        /// <summary>How long a sign stays known before its name is read again, for a rename.</summary>
+        private const uint RECHECK_MS = 10000;
 
         private static readonly MarkVoice Voice = new(HUE, SOUND, "A new house \u00B7 {0} \u00B7 now on your map", "A house renamed \u00B7 {0} \u2192 {1}");
 
-        private static readonly HashSet<uint> _signs = new();
+        /// <summary>Signs whose house is noted, by serial, and the tick they are due to be read again.</summary>
+        private static readonly Dictionary<uint, uint> _signs = new();
 
         /// <summary>
         /// Sign art: a tile named a sign, or anything in the range a house sign can be
@@ -48,7 +52,7 @@ namespace ClassicUO.Game.Managers
         /// True when the item is a house sign, by its answer ("This house is ..."),
         /// whatever its art. Sign art that hasn't answered yet is asked (a not-movable
         /// sign has nothing else asking for it); once the name has come too, the house
-        /// is noted.
+        /// is noted and the sign is known (<see cref="IsKnownSign"/>).
         /// </summary>
         public static bool Check(World world, Item item)
         {
@@ -62,15 +66,20 @@ namespace ClassicUO.Game.Managers
             }
             if (!SaysHouse(first) && (string.IsNullOrEmpty(data) || data.IndexOf(HOUSE_LINE, StringComparison.OrdinalIgnoreCase) < 0))
                 return false;
-            _signs.Add(item.Serial);
             string name = NameOf(first, data);
             if (name != null)
+            {
                 MapMarks.Announce(world, FILE, item.X, item.Y, name, MARKER_COLOR, Voice);
+                _signs[item.Serial] = Time.Ticks + RECHECK_MS;
+            }
             return true;
         }
 
-        /// <summary>Known to be a house sign this session.</summary>
-        public static bool IsKnownSign(uint serial) => _signs.Contains(serial);
+        /// <summary>
+        /// A sign whose house is noted on the map, and not yet due to be read again: the caller can skip
+        /// <see cref="Check"/>. False once the recheck falls due, so a rename is seen.
+        /// </summary>
+        public static bool IsKnownSign(uint serial) => _signs.TryGetValue(serial, out uint due) && Time.Ticks < due;
 
         private const string HOUSE_LINE = "This house is";
 
