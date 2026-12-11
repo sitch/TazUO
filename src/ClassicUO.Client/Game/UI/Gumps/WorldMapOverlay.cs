@@ -1,8 +1,59 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
 using Microsoft.Xna.Framework;
 
 namespace ClassicUO.Game.UI.Gumps;
+
+/// <summary>Looks a UO hue up as the colour hued text takes at its brightest; false for a hue the client has none for.</summary>
+public delegate bool HueColorLookup(ushort hue, out Color color);
+
+/// <summary>
+/// When an overlay shows: the zoom range it is drawn in and the span of time (Unix seconds)
+/// it fades and counts down over. Held by every kind of overlay, so the drawing and the hover
+/// ask one thing.
+/// </summary>
+public readonly struct OverlayVisibility
+{
+    private readonly double? _since;
+    private readonly double? _due;
+    private readonly float? _alphaTo;
+    private readonly string _dueLabel;
+    private readonly float? _minZoom;
+    private readonly float? _maxZoom;
+
+    /// <param name="since">Start of the span; with <paramref name="due"/> it makes the opacity run to <paramref name="alphaTo"/>.</param>
+    /// <param name="due">End of the span, the time a countdown counts to.</param>
+    /// <param name="alphaTo">Opacity at due, clamped to 0..1.</param>
+    /// <param name="dueLabel">What due is called in a countdown ("back" for "back in 12:05").</param>
+    /// <param name="minZoom">Smallest map zoom it is drawn at; null for no limit.</param>
+    /// <param name="maxZoom">Largest map zoom it is drawn at; null for no limit.</param>
+    public OverlayVisibility(double? since, double? due, float? alphaTo, string dueLabel, float? minZoom, float? maxZoom)
+    {
+        _since = since;
+        _due = due;
+        _alphaTo = alphaTo.HasValue ? Math.Clamp(alphaTo.Value, 0f, 1f) : null;
+        _dueLabel = dueLabel;
+        _minZoom = minZoom;
+        _maxZoom = maxZoom;
+    }
+
+    /// <summary>Whether the map's zoom is within the overlay's range.</summary>
+    public bool InZoom(float zoom) => WorldMapOverlay.InZoom(zoom, _minZoom, _maxZoom);
+
+    /// <summary>How far along its span the overlay is at <paramref name="now"/>; -1 when it has none.</summary>
+    public float Progress(double now) => WorldMapOverlay.Progress(_since, _due, now);
+
+    /// <summary>The opacity at <paramref name="now"/>, <paramref name="alpha"/> at since running to alpha-to at due.</summary>
+    public float AlphaAt(float alpha, double now) => WorldMapOverlay.AlphaAt(alpha, _alphaTo, Progress(now));
+
+    /// <summary>Whether due has come.</summary>
+    public bool IsDue(double now) => _due.HasValue && now >= _due.Value;
+
+    /// <summary>The hover line for the countdown ("back in 12:05"); null with no due.</summary>
+    public string DueText(double now) => WorldMapOverlay.DueText(_dueLabel, _due, now);
+}
 
 /// <summary>
 /// The arithmetic behind the world map's script-written overlays (zones, grids and glows in
@@ -171,6 +222,175 @@ public static class WorldMapOverlay
         double left = due.Value - now;
 
         return left > 0 ? $"{word} in {Span(left)}" : $"{word} {Span(-left)} ago";
+    }
+
+    /// <summary>A glow keeps at least this radius on screen, so a danger never vanishes zoomed out.</summary>
+    public const float GLOW_MIN_PX = 3f;
+
+    /// <summary>The radius, in screen pixels, a glow of <paramref name="radius"/> tiles is drawn (and answers hover) at.</summary>
+    public static float GlowRadiusPx(float radius, float zoom) => Math.Max(GLOW_MIN_PX, radius * zoom);
+
+    /// <summary>
+    /// Whether world point (wx, wy) is within a glow at (cx, cy) of <paramref name="radius"/> tiles as drawn
+    /// at <paramref name="zoom"/>: the drawn radius, which holds a minimum on screen
+    /// (<see cref="GlowRadiusPx"/>), not the radius in tiles.
+    /// </summary>
+    public static bool GlowCovers(float cx, float cy, float radius, float zoom, float wx, float wy)
+    {
+        float dx = wx - cx, dy = wy - cy, r = GlowRadiusPx(radius, zoom) / zoom;
+        return dx * dx + dy * dy <= r * r;
+    }
+
+    /// <summary>
+    /// A zone or marker colour: a name from <paramref name="names"/>, "#rrggbb", or "hue:N", a UO
+    /// hue at the brightest shade of its ramp, the shade hued text takes, so a script can colour
+    /// the map with the hues it marks tiles and writes journal lines in. Anything else is not a colour.
+    /// </summary>
+    /// <param name="names">Colour names, lower case.</param>
+    /// <param name="hueColor">Resolves a hue; null where the client's hues are not at hand.</param>
+    public static bool TryParseColor(string s, IReadOnlyDictionary<string, Color> names, HueColorLookup hueColor, out Color color)
+    {
+        color = Color.White;
+
+        if (string.IsNullOrWhiteSpace(s))
+            return false;
+
+        s = s.Trim();
+
+        if (names.TryGetValue(s.ToLowerInvariant(), out color))
+            return true;
+
+        if (s.Length == 7 && s[0] == '#' && uint.TryParse(s.AsSpan(1), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out uint rgb))
+        {
+            color = new Color((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb);
+            return true;
+        }
+
+        if (s.StartsWith("hue:", StringComparison.OrdinalIgnoreCase)
+            && ushort.TryParse(s.AsSpan(4), NumberStyles.None, CultureInfo.InvariantCulture, out ushort hue)
+            && hue > 0
+            && hueColor != null
+            && hueColor(hue, out color))
+        {
+            return true;
+        }
+
+        color = Color.White;
+        return false;
+    }
+
+    /// <summary>
+    /// <see cref="TryParseColor"/> washed by <paramref name="sure"/> (<see cref="Desaturate"/>),
+    /// <paramref name="fallback"/> where the text is no colour.
+    /// </summary>
+    public static Color ParseColor(string s, Color fallback, float? sure, IReadOnlyDictionary<string, Color> names, HueColorLookup hueColor) =>
+        Desaturate(TryParseColor(s, names, hueColor, out Color color) ? color : fallback, sure);
+
+    /// <summary>
+    /// The polygon as rectangles, one per band between consecutive vertex rows and span inside it
+    /// (even-odd at the band's middle). Exact for rectilinear polygons; a slanted edge is taken at
+    /// the band's middle.
+    /// </summary>
+    public static List<Rectangle> FillRectangles(IReadOnlyList<Point> v)
+    {
+        var rects = new List<Rectangle>();
+        if (v.Count < 3)
+            return rects;
+
+        var ys = v.Select(p => p.Y).Distinct().OrderBy(y => y).ToList();
+        var xs = new List<float>();
+
+        for (int b = 0; b + 1 < ys.Count; b++)
+        {
+            int y0 = ys[b], y1 = ys[b + 1];
+            float mid = (y0 + y1) * 0.5f;
+            xs.Clear();
+
+            for (int i = 0, j = v.Count - 1; i < v.Count; j = i++)
+            {
+                Point a = v[i], c = v[j];
+                if ((a.Y > mid) != (c.Y > mid))
+                    xs.Add(a.X + (mid - a.Y) * (c.X - a.X) / (float)(c.Y - a.Y));
+            }
+
+            xs.Sort();
+            for (int k = 0; k + 1 < xs.Count; k += 2)
+            {
+                int x0 = (int)Math.Round(xs[k]), x1 = (int)Math.Round(xs[k + 1]);
+                if (x1 > x0)
+                    rects.Add(new Rectangle(x0, y0, x1 - x0, y1 - y0));
+            }
+        }
+
+        return rects;
+    }
+
+    /// <summary>
+    /// The stretch of segment a to b inside the rectangle, as fractions of its length
+    /// (Liang-Barsky); false when none of it is.
+    /// </summary>
+    public static bool ClipSegment(Vector2 a, Vector2 b, Rectangle clip, out float t0, out float t1)
+    {
+        t0 = 0f;
+        t1 = 1f;
+        float dx = b.X - a.X, dy = b.Y - a.Y;
+
+        return ClipEdge(-dx, a.X - clip.Left, ref t0, ref t1)
+            && ClipEdge(dx, clip.Right - a.X, ref t0, ref t1)
+            && ClipEdge(-dy, a.Y - clip.Top, ref t0, ref t1)
+            && ClipEdge(dy, clip.Bottom - a.Y, ref t0, ref t1);
+    }
+
+    private static bool ClipEdge(float p, float q, ref float t0, ref float t1)
+    {
+        if (p == 0f)
+            return q >= 0f;
+
+        float t = q / p;
+
+        if (p < 0f)
+        {
+            if (t > t1)
+                return false;
+
+            t0 = Math.Max(t0, t);
+        }
+        else
+        {
+            if (t < t0)
+                return false;
+
+            t1 = Math.Min(t1, t);
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Dashes of length <paramref name="dash"/> every 2 x <paramref name="dash"/> along an edge,
+    /// the first at its start, so the pattern stays put as the edge is panned across the view.
+    /// Dash <paramref name="index"/> within the visible stretch [<paramref name="from"/>,
+    /// <paramref name="to"/>], as distances along the edge.
+    /// </summary>
+    /// <returns>False when the dash lies outside the stretch.</returns>
+    public static bool DashSpan(int index, float dash, float from, float to, out float start, out float end)
+    {
+        start = Math.Max(index * 2f * dash, from);
+        end = Math.Min(index * 2f * dash + dash, to);
+        return end > start;
+    }
+
+    /// <summary>
+    /// The first and last dash index of the stretch [<paramref name="from"/>, <paramref name="to"/>].
+    /// </summary>
+    /// <param name="max">The most dashes worth drawing along one edge.</param>
+    /// <returns>False when there are more than <paramref name="max"/>: a dash too fine to read, drawn solid instead.</returns>
+    public static bool DashRange(float from, float to, float dash, int max, out int first, out int last)
+    {
+        float period = 2f * dash;
+        first = (int)Math.Floor(from / period);
+        last = (int)Math.Floor(to / period);
+        return last - first < max;
     }
 
     /// <summary>Floor division, so negative cell indices fall in the chunk to their left.</summary>
