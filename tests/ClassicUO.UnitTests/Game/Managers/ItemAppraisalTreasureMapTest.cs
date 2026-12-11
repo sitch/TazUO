@@ -30,6 +30,19 @@ namespace ClassicUO.UnitTests.Game.Managers
         }
 
         [Fact]
+        public void The_lowest_level_word_wins_when_the_text_names_two()
+        {
+            Assert.Equal(1, Map("a plainly drawn treasure map\nan ingeniously drawn note").MapLevel);
+            Assert.Equal(1, Map("an ingeniously drawn note\na plainly drawn treasure map").MapLevel);
+        }
+
+        [Fact]
+        public void A_level_word_inside_another_word_is_no_level()
+        {
+            Assert.Equal(-1, Map("a treasure map of the plainlyish sort").MapLevel);
+        }
+
+        [Fact]
         public void Tattered_until_decoded()
         {
             var tattered = Map("a tattered, adeptly drawn treasure map\nfor somewhere in Felucca");

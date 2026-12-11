@@ -279,7 +279,33 @@ namespace ClassicUO.Game.Managers
             public uint Revision;
             public int Attempts;
             public bool Frozen;
+            /// <summary>Moves each time <see cref="Value"/> is replaced.</summary>
+            public int Version;
+            public MemoKey MemoKey;
+            public Result Memo;
+            public bool HasMemo;
         }
+
+        /// <summary>
+        /// Everything <see cref="Recolor"/> reads besides the parsed text: where the item is
+        /// (stamped every call), what the appraise script found, whether a treasure map's
+        /// chest is pinned, and the palette. A memoised result is good while all of it holds.
+        /// </summary>
+        private readonly record struct MemoKey(
+            int Version,
+            int Palette,
+            Stamped Stamped,
+            string[] TriedLines,
+            bool MapLocated);
+
+        /// <summary>The fields <see cref="Stamp"/> sets: facts about the item, not about its text.</summary>
+        private readonly record struct Stamped(
+            ushort Graphic,
+            ushort Hue,
+            bool OnGround,
+            bool Fixed,
+            bool IsContainer,
+            HighlightGrade RareContainer);
 
         private static readonly Dictionary<uint, Entry> _cache = new();
         private const int MAX_EMPTY_ATTEMPTS = 3;
@@ -305,59 +331,102 @@ namespace ClassicUO.Game.Managers
             // is computed FROM the graphic, so a 0 there once left one of two identical
             // candelabra in a bag unmarked forever.
             world.Items.TryGetValue(serial, out Item item);
-            Result r = ParseCached(world, serial, item);
-            if (item != null)
-                Stamp(world, item, ref r);
+            Entry entry = ParseCached(world, serial, item, out Result r);
+            Stamped stamped = item != null ? Stamp(world, item) : default;
 
             // A piece whose tooltip stays bare even when worn: what it gave when the
             // appraise script tried it on. Applied after the cache, never into it, so
             // a new reading shows on the next frame.
-            if (r.BonusKey == null && AppraisalTriedOn.TryLines(serial, out string[] tried))
-                ParseBonuses(tried, ref r);
+            string[] tried = null;
+            if (r.BonusKey == null)
+                AppraisalTriedOn.TryLines(serial, out tried);
+
+            bool mapLocated = false;
             if (r.TreasureMap)
             {
-                r.MapLocated = TreasureMaps.Located(serial);
-                if (r.MapCompleted && r.MapLocated)
+                mapLocated = TreasureMaps.Located(serial);
+                if (r.MapCompleted && mapLocated)
                     TreasureMaps.Dug(serial);
             }
-            return Recolor(r);
+
+            // What follows is a pure function of the key, and runs for every ground item,
+            // grid cell and container slot each frame, so an entry keeps its last answer.
+            MemoKey key = default;
+            if (entry != null)
+            {
+                key = new MemoKey(entry.Version, AppraisalPalette.Generation, stamped, tried, mapLocated);
+                if (entry.HasMemo && entry.MemoKey == key)
+                    return entry.Memo;
+            }
+
+            if (item != null)
+                Apply(stamped, ref r);
+            if (tried != null)
+                ParseBonuses(tried, ref r);
+            r.MapLocated = mapLocated;
+            r = Recolor(r);
+
+            if (entry != null)
+            {
+                entry.MemoKey = key;
+                entry.Memo = r;
+                entry.HasMemo = true;
+            }
+            return r;
         }
 
-        private static void Stamp(World world, Item item, ref Result r)
+        private static Stamped Stamp(World world, Item item)
         {
-            r.Graphic = item.Graphic;
-            r.Hue = item.Hue;
-            r.OnGround = item.OnGround;
             // Only a ground item's packet carries the flags byte; an item in a pack or
             // on a paperdoll always reads 0, so Movable means nothing off the ground.
             // Nor can the flag tell a locked-down plant or statue; the label can.
-            r.Fixed = item.OnGround && (!item.IsMovable || LockedDownLabels.IsLockedDown(world, item.Serial));
-            r.IsContainer = item.ItemData.IsContainer;
-            r.RareContainer = HighlightGrade.None;
+            bool isFixed = item.OnGround && (!item.IsMovable || LockedDownLabels.IsLockedDown(world, item.Serial));
+            return new Stamped(item.Graphic, item.Hue, item.OnGround, isFixed, item.ItemData.IsContainer,
+                RareContainerOf(world, item));
+        }
+
+        private static void Apply(in Stamped stamped, ref Result r)
+        {
+            r.Graphic = stamped.Graphic;
+            r.Hue = stamped.Hue;
+            r.OnGround = stamped.OnGround;
+            r.Fixed = stamped.Fixed;
+            r.IsContainer = stamped.IsContainer;
+            r.RareContainer = stamped.RareContainer;
+        }
+
+        /// <summary>The grade of a collector container somewhere above the item, or None.</summary>
+        private static HighlightGrade RareContainerOf(World world, Item item)
+        {
             if (!AppraisalPalette.HasRareContainers)
-                return;
+                return HighlightGrade.None;
 
             uint c = item.Container;
             for (int depth = 0; depth < 8 && SerialHelper.IsValid(c); depth++)
             {
                 HighlightGrade g = AppraisalPalette.RareContainer(c);
                 if (g != HighlightGrade.None)
-                {
-                    r.RareContainer = g;
-                    return;
-                }
+                    return g;
                 if (!world.Items.TryGetValue(c, out Item parent))
-                    return;
+                    return HighlightGrade.None;
                 c = parent.Container;
             }
+            return HighlightGrade.None;
         }
 
-        private static Result ParseCached(World world, uint serial, Item item)
+        /// <summary>
+        /// The parse of the item's OPL text: the cache entry that holds it, or null with
+        /// the parse in <paramref name="result"/> when there is no OPL to cache against.
+        /// </summary>
+        private static Entry ParseCached(World world, uint serial, Item item, out Result result)
         {
             if (_cache.TryGetValue(serial, out Entry e))
             {
                 if (e.Frozen)
-                    return e.Value;
+                {
+                    result = e.Value;
+                    return e;
+                }
 
                 // Not frozen yet: reuse only while the OPL text is genuinely unchanged.
                 //
@@ -371,7 +440,10 @@ namespace ClassicUO.Game.Managers
                 // path then returned that verdict forever, so the charges arriving a
                 // moment later were never seen. Every wand in the pack stuck grey.
                 if (world.OPL.TryGetRevision(serial, out uint rev) && rev == e.Revision)
-                    return e.Value;
+                {
+                    result = e.Value;
+                    return e;
+                }
             }
 
             if (!world.OPL.TryGetNameAndData(serial, out string name, out string data))
@@ -382,10 +454,10 @@ namespace ClassicUO.Game.Managers
                 // hover, or a container gump laying them out), so gating rares behind OPL
                 // meant a rare sitting on a table was never marked until pointed at. The
                 // entity name, when the server sent one, stands in for the OPL name.
-                var bare = new Result { Name = item?.Name };
-                ParseSeed(item?.Name, ref bare);
-                ParseTreasureMap(item?.Name, ref bare);
-                return bare;
+                result = new Result { Name = item?.Name };
+                ParseSeed(item?.Name, ref result);
+                ParseTreasureMap(item?.Name, ref result);
+                return null;
             }
 
             Result r = Parse((name ?? string.Empty) + "\n" + (data ?? string.Empty));
@@ -411,6 +483,7 @@ namespace ClassicUO.Game.Managers
             }
 
             e.Value = r;
+            e.Version++;
             e.Revision = revision;
             e.Attempts++;
             // Require TWO parses at different revisions before freezing a positive result.
@@ -426,7 +499,8 @@ namespace ClassicUO.Game.Managers
                        && ((e.Attempts >= 2 && r.HasAnything && !r.Unidentified)
                            || e.Attempts >= MAX_EMPTY_ATTEMPTS);
 
-            return r;
+            result = r;
+            return e;
         }
 
         /// <summary>
@@ -871,8 +945,11 @@ namespace ClassicUO.Game.Managers
         // adeptly drawn treasure map" until decoded, "an adeptly drawn treasure map"
         // after, and adds "for somewhere in Felucca" and, once dug, "completed by
         // <name>". The art (0x14EB/0x14EC) is every map's, so the name decides.
-        private static readonly string[] TreasureLevelWords =
+        internal static readonly string[] TreasureLevelWords =
             { "youthful", "plainly", "expertly", "adeptly", "cleverly", "deviously", "ingeniously" };
+
+        private static readonly Regex TreasureLevelWord = new(
+            @"\b(" + string.Join("|", TreasureLevelWords) + @")\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         private static readonly Regex TreasureLevelNumber = new(@"level\s*(\d)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
         private static readonly Regex TreasureFacet = new(@"for somewhere in (\w+)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
@@ -885,13 +962,7 @@ namespace ClassicUO.Game.Managers
                 return;
 
             r.TreasureMap = true;
-            r.MapLevel = -1;
-            for (int i = 0; i < TreasureLevelWords.Length; i++)
-                if (Regex.IsMatch(text, @"\b" + TreasureLevelWords[i] + @"\b", RegexOptions.IgnoreCase))
-                {
-                    r.MapLevel = i;
-                    break;
-                }
+            r.MapLevel = LevelByWord(text);
             if (r.MapLevel < 0)
             {
                 Match m = TreasureLevelNumber.Match(text);
@@ -902,6 +973,25 @@ namespace ClassicUO.Game.Managers
             r.MapCompleted = text.IndexOf("completed by", StringComparison.OrdinalIgnoreCase) >= 0;
             Match f = TreasureFacet.Match(text);
             r.MapFacet = f.Success ? f.Groups[1].Value.ToLowerInvariant() : null;
+        }
+
+        /// <summary>The lowest level whose word the text holds, or -1.</summary>
+        private static int LevelByWord(string text)
+        {
+            int level = -1;
+            foreach (ValueMatch match in TreasureLevelWord.EnumerateMatches(text))
+            {
+                ReadOnlySpan<char> word = text.AsSpan(match.Index, match.Length);
+                for (int i = 0; i < TreasureLevelWords.Length; i++)
+                {
+                    if (word.Equals(TreasureLevelWords[i], StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (level < 0 || i < level) level = i;
+                        break;
+                    }
+                }
+            }
+            return level;
         }
 
         internal static void ParseKeg(string text, ref Result r)
