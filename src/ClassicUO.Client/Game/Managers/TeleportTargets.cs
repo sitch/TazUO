@@ -86,7 +86,16 @@ namespace ClassicUO.Game.Managers
             public readonly List<TeleportPiece> Pieces = new();
             public ushort LandId;
             public bool LandImpassable;
-            public bool House;
+            /// <summary>Whether the tile is in a house; asked of every house, so only when a verdict needs it.</summary>
+            public bool? House;
+
+            public void Reset()
+            {
+                Pieces.Clear();
+                LandId = 0;
+                LandImpassable = false;
+                House = null;
+            }
         }
 
         private struct Attempt
@@ -100,6 +109,8 @@ namespace ClassicUO.Game.Managers
 
         private World _world;
         private readonly Dictionary<(int, int), Cell> _cells = new();
+        /// <summary>Cells of earlier verdicts, kept for the next: a judge reads some hundreds, a search for climbs some thousands.</summary>
+        private readonly Stack<Cell> _spareCells = new();
         private readonly Dictionary<(int x, int y), List<(int z, int steps)>> _walk = new();
         private readonly Queue<(int x, int y, sbyte z, int steps)> _queue = new();
         private readonly HashSet<(int, int, int)> _seen = new();
@@ -300,10 +311,11 @@ namespace ClassicUO.Game.Managers
 
         private void Clear()
         {
-            if (!_valid)
+            // A script asking for a verdict with the overlay off fills cells too.
+            if (!_valid && _cells.Count == 0)
                 return;
             _valid = false;
-            _cells.Clear();
+            ReleaseCells();
             _walk.Clear();
             _destinations.Clear();
             _spots.Clear();
@@ -336,7 +348,7 @@ namespace ClassicUO.Game.Managers
         {
             _judgedAt = Time.Ticks;
             _valid = true;
-            _cells.Clear();
+            ReleaseCells();
             _destinations.Clear();
             _spots.Clear();
             _levels.Clear();
@@ -349,7 +361,8 @@ namespace ClassicUO.Game.Managers
                 {
                     for (GameObject obj = First(x, y); obj != null; obj = obj.TNext)
                     {
-                        if (!Destined(obj, out int z, out _) || Verdict(obj) != TeleportVerdict.Ok)
+                        // A creature on a tile only blocks it; it is never a destination, so it is not looked at.
+                        if (obj is Mobile || !Destined(obj, out int z, out int aim) || VerdictAt(obj, z, aim) != TeleportVerdict.Ok)
                             continue;
 
                         int walk = WalkSteps(x, y, z);
@@ -377,11 +390,11 @@ namespace ClassicUO.Game.Managers
         }
 
         /// <summary>What the server would say to this object being targeted now.</summary>
-        public TeleportVerdict Verdict(GameObject obj)
-        {
-            if (!Destined(obj, out int z, out int aim))
-                return TeleportVerdict.Blocked;
+        public TeleportVerdict Verdict(GameObject obj) =>
+            Destined(obj, out int z, out int aim) ? VerdictAt(obj, z, aim) : TeleportVerdict.Blocked;
 
+        private TeleportVerdict VerdictAt(GameObject obj, int z, int aim)
+        {
             PlayerMobile p = _world.Player;
             TeleportVerdict verdict = TeleportRules.Judge(this, p.X, p.Y, p.Z, obj.X, obj.Y, z, aim);
 
@@ -516,14 +529,18 @@ namespace ClassicUO.Game.Managers
 
         public IReadOnlyList<TeleportPiece> Pieces(int x, int y) => At(x, y).Pieces;
 
-        public bool House(int x, int y) => At(x, y).House;
+        public bool House(int x, int y)
+        {
+            Cell cell = At(x, y);
+            return cell.House ??= InHouse(x, y);
+        }
 
         private Cell At(int x, int y)
         {
             if (_cells.TryGetValue((x, y), out Cell cell))
                 return cell;
 
-            cell = new Cell();
+            cell = _spareCells.Count > 0 ? _spareCells.Pop() : new Cell();
 
             for (GameObject obj = First(x, y); obj != null; obj = obj.TNext)
             {
@@ -538,10 +555,20 @@ namespace ClassicUO.Game.Managers
                 }
             }
 
-            cell.House = InHouse(x, y);
             _cells[(x, y)] = cell;
 
             return cell;
+        }
+
+        private void ReleaseCells()
+        {
+            foreach (Cell cell in _cells.Values)
+            {
+                cell.Reset();
+                _spareCells.Push(cell);
+            }
+
+            _cells.Clear();
         }
 
         private GameObject First(int x, int y)
@@ -728,7 +755,7 @@ namespace ClassicUO.Game.Managers
             if (obj == null)
                 return;
 
-            _cells.Clear();
+            ReleaseCells();
             Destined(obj, out int z, out _);
 
             PlayerMobile p = _world.Player;
