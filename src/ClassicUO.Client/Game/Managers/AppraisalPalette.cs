@@ -2,9 +2,7 @@
 
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.IO;
-using System.Text.Json;
 using ClassicUO.Utility;
 using ClassicUO.Utility.Logging;
 using Microsoft.Xna.Framework;
@@ -28,9 +26,10 @@ namespace ClassicUO.Game.Managers
     ///
     /// Missing or malformed entries fall back to the compiled defaults rather than
     /// throwing — a typo mid-edit should dim one swatch, not crash the client or leave
-    /// the UI colorless.
+    /// the UI colorless. A file that cannot be read at all leaves the last good palette
+    /// in force: a reload parses into a <see cref="Snapshot"/> and swaps it in whole.
     /// </summary>
-    internal static class AppraisalPalette
+    internal static partial class AppraisalPalette
     {
         private const double RELOAD_INTERVAL_SEC = 2.0;
 
@@ -529,85 +528,51 @@ namespace ClassicUO.Game.Managers
         };
 
         // ── Live values ──────────────────────────────────────────────────────────────
-        private static Color[] _tiers = (Color[])DefaultTiers.Clone();
-        private static Dictionary<string, Color> _slayers = new(DefaultSlayers);
-        private static Dictionary<string, Color> _wands = new(DefaultWands, StringComparer.OrdinalIgnoreCase);
-        private static Dictionary<string, Color> _kegs = new(DefaultKegs, StringComparer.OrdinalIgnoreCase);
-        private static Color[] _treasureLevels = (Color[])DefaultTreasureLevels.Clone();
-        private static Color _treasureUnknown = DefaultTreasureUnknown;
-        private static Color _treasureSpent = DefaultTreasureSpent;
-        private static Dictionary<string, Color> _treasureFacets = new(DefaultTreasureFacets, StringComparer.OrdinalIgnoreCase);
-        private static Color _unidentified = DefaultUnidentified;
-        private static Color _durabilityPip = DefaultDurabilityPip;
-        private static Color _genericWand = DefaultGenericWand;
-        private static Color _containerOutline = DefaultContainerOutline;
-        private static Color[] _capacityRamp = (Color[])DefaultCapacityRamp.Clone();
-        private static string[] _rareNames = (string[])DefaultRareNames.Clone();
-        private static int _topTierBorderBonus = DefaultTopTierBorderBonus;
-        private static HashSet<ushort> _rareGraphics = new(DefaultRareGraphics);
-        private static Dictionary<HighlightGrade, GradeStyle> _grades = new(DefaultGrades);
-        private static Color _exceptional = DefaultExceptional;
-        private static float _pulsePeriod = DefaultPulsePeriod;
-        private static float _pulseFloor = DefaultPulseFloor;
-        private static float _xrayChest = DefaultXrayChest;
-        private static float _xrayLooted = DefaultXrayLooted;
-        private static float _xrayCapacity = DefaultXrayCapacity;
-        private static int _xrayCulledRange = DefaultXrayCulledRange;
-        private static float _chimeGap = DefaultChimeGap;
-        private static (string Name, ushort Hue, int Tier)[] _seedColors = DefaultSeedColors;
-        private static (string Name, ushort Hue, int Tier)[] _seedColorsByLength = ByLength(DefaultSeedColors);
-        private static Color _plainSeed = DefaultPlainSeed;
-        private static Dictionary<string, Color> _seedOverride = new(StringComparer.OrdinalIgnoreCase);
-        private static string[] _plantTypes = DefaultPlantTypes;
-        private static string[] _bonsaiCategories = DefaultBonsaiCategories;
-        private static Dictionary<string, Color> _bonusColors = new(DefaultBonusColors, StringComparer.OrdinalIgnoreCase);
-        private static Dictionary<string, ushort> _bonusHues = new(DefaultBonusHues, StringComparer.OrdinalIgnoreCase);
-        private static RareRule[] _rareRules = DefaultRareRules;
-        private static MobileRule[] _rareMobiles = DefaultRareMobiles;
+        // One snapshot serves every accessor; a reload swaps the reference (see Snapshot).
+        // The loose styles are also kept as statics of their own, under these names: the
+        // wood_swatches script swaps them by reflection to hide the loose outlines for a
+        // moment, and the next reload puts the file's back.
+        private static Snapshot _s;
+        private static int _generation;
         private static LooseStyle _looseTown = DefaultLooseTown;
         private static LooseStyle _looseHouse = DefaultLooseHouse;
         private static LooseStyle _looseWild = DefaultLooseWild;
         private static LooseStyle _looseStealable = DefaultLooseStealable;
-        private static LooseStyle _secretDoor = DefaultSecretDoor;
-        private static LooseStyle _secretSwitch = DefaultSecretSwitch;
-        private static LooseStyle _secretWall = DefaultSecretWall;
-        private static string _looseZones = DefaultLooseZones;
-        private static Dictionary<uint, HighlightGrade> _rareContainers = new(DefaultRareContainers);
 
         public static Color Tier(int tier)
         {
             MaybeReload();
             if (tier < 1) tier = 1;
-            if (tier > _tiers.Length) tier = _tiers.Length;
-            return _tiers[tier - 1];
+            if (tier > _s.Tiers.Length) tier = _s.Tiers.Length;
+            return _s.Tiers[tier - 1];
         }
 
-        public static Color Unidentified { get { MaybeReload(); return _unidentified; } }
+        public static Color Unidentified { get { MaybeReload(); return _s.Unidentified; } }
 
         /// <summary>A treasure map's border: its level's colour, or spent grey once dug.</summary>
         public static Color TreasureMap(int level, bool completed)
         {
             MaybeReload();
-            if (completed) return _treasureSpent;
-            if (level < 0 || level >= _treasureLevels.Length) return _treasureUnknown;
-            return _treasureLevels[level];
+            if (completed) return _s.TreasureSpent;
+            if (level < 0 || level >= _s.TreasureLevels.Length) return _s.TreasureUnknown;
+            return _s.TreasureLevels[level];
         }
 
         public static bool TryTreasureFacet(string facet, out Color c)
         {
             MaybeReload();
             c = default;
-            return facet != null && _treasureFacets.TryGetValue(facet, out c);
+            return facet != null && _s.TreasureFacets.TryGetValue(facet, out c);
         }
-        public static Color DurabilityPip { get { MaybeReload(); return _durabilityPip; } }
-        public static Color GenericWand { get { MaybeReload(); return _genericWand; } }
-        public static Color ContainerOutline { get { MaybeReload(); return _containerOutline; } }
+        public static Color DurabilityPip { get { MaybeReload(); return _s.DurabilityPip; } }
+        public static Color GenericWand { get { MaybeReload(); return _s.GenericWand; } }
+        public static Color ContainerOutline { get { MaybeReload(); return _s.ContainerOutline; } }
 
         /// <summary>Capacity-ramp colour for t in 0..1, linearly interpolated between stops.</summary>
         public static Color CapacityRamp(float t)
         {
             MaybeReload();
-            Color[] r = _capacityRamp;
+            Color[] r = _s.CapacityRamp;
             if (r.Length == 0) return Color.White;
             if (t <= 0f) return r[0];
             if (t >= 1f) return r[r.Length - 1];
@@ -620,33 +585,33 @@ namespace ClassicUO.Game.Managers
                 (byte)(a.G + (b.G - a.G) * f),
                 (byte)(a.B + (b.B - a.B) * f));
         }
-        public static int TopTierBorderBonus { get { MaybeReload(); return _topTierBorderBonus; } }
+        public static int TopTierBorderBonus { get { MaybeReload(); return _s.TopTierBorderBonus; } }
         public static Color RareOutline => Grade(HighlightGrade.Rare).Color;
 
         public static GradeStyle Grade(HighlightGrade g)
         {
             MaybeReload();
-            return _grades.TryGetValue(g, out GradeStyle st) ? st : DefaultGrades[HighlightGrade.Rare];
+            return _s.Grades.TryGetValue(g, out GradeStyle st) ? st : DefaultGrades[HighlightGrade.Rare];
         }
 
-        public static Color Exceptional { get { MaybeReload(); return _exceptional; } }
+        public static Color Exceptional { get { MaybeReload(); return _s.Exceptional; } }
 
         /// <summary>Alpha multiplier for a pulsing highlight at time <paramref name="ms"/>.</summary>
         public static float Pulse(uint ms)
         {
             MaybeReload();
-            float period = Math.Max(0.2f, _pulsePeriod) * 1000f;
+            float period = Math.Max(0.2f, _s.PulsePeriod) * 1000f;
             float phase = (ms % (uint)period) / period;
             float wave = 0.5f + 0.5f * (float)Math.Sin(phase * Math.PI * 2);
-            return _pulseFloor + (1f - _pulseFloor) * wave;
+            return _s.PulseFloor + (1f - _s.PulseFloor) * wave;
         }
 
-        public static float XrayChest { get { MaybeReload(); return _xrayChest; } }
-        public static float XrayLooted { get { MaybeReload(); return _xrayLooted; } }
-        public static float XrayCapacity { get { MaybeReload(); return _xrayCapacity; } }
-        public static int XrayCulledRange { get { MaybeReload(); return _xrayCulledRange; } }
-        public static float ChimeGap { get { MaybeReload(); return _chimeGap; } }
-        public static Color PlainSeed { get { MaybeReload(); return _plainSeed; } }
+        public static float XrayChest { get { MaybeReload(); return _s.XrayChest; } }
+        public static float XrayLooted { get { MaybeReload(); return _s.XrayLooted; } }
+        public static float XrayCapacity { get { MaybeReload(); return _s.XrayCapacity; } }
+        public static int XrayCulledRange { get { MaybeReload(); return _s.XrayCulledRange; } }
+        public static float ChimeGap { get { MaybeReload(); return _s.ChimeGap; } }
+        public static Color PlainSeed { get { MaybeReload(); return _s.PlainSeed; } }
 
         /// <summary>
         /// Outline colour for a seed: the palette's override, else the seed's own hue
@@ -655,8 +620,8 @@ namespace ClassicUO.Game.Managers
         public static Color SeedOutline(string colorName, ushort hue)
         {
             MaybeReload();
-            if (colorName != null && _seedOverride.TryGetValue(colorName, out Color c)) return c;
-            return hue == 0 ? _plainSeed : HueColor(hue) ?? _plainSeed;
+            if (colorName != null && _s.SeedOverride.TryGetValue(colorName, out Color c)) return c;
+            return hue == 0 ? _s.PlainSeed : HueColor(hue) ?? _s.PlainSeed;
         }
 
         // ── Hue colours ──────────────────────────────────────────────────────────────
@@ -705,13 +670,13 @@ namespace ClassicUO.Game.Managers
         public static (string Name, ushort Hue, int Tier)[] SeedColorsByLength()
         {
             MaybeReload();
-            return _seedColorsByLength;
+            return _s.SeedColorsByLength;
         }
 
         public static bool TrySeedColor(string name, out ushort hue, out int tier)
         {
             MaybeReload();
-            foreach ((string n, ushort h, int t) in _seedColors)
+            foreach ((string n, ushort h, int t) in _s.SeedColors)
             {
                 if (string.Equals(n, name, StringComparison.OrdinalIgnoreCase))
                 {
@@ -729,24 +694,24 @@ namespace ClassicUO.Game.Managers
         public static string SeedColorForHue(ushort hue)
         {
             MaybeReload();
-            foreach ((string n, ushort h, int _) in _seedColors)
+            foreach ((string n, ushort h, int _) in _s.SeedColors)
                 if (h == hue) return n;
             return null;
         }
 
-        public static string[] PlantTypes { get { MaybeReload(); return _plantTypes; } }
-        public static string[] BonsaiCategories { get { MaybeReload(); return _bonsaiCategories; } }
+        public static string[] PlantTypes { get { MaybeReload(); return _s.PlantTypes; } }
+        public static string[] BonsaiCategories { get { MaybeReload(); return _s.BonsaiCategories; } }
 
         public static Color BonusColor(string key)
         {
             MaybeReload();
-            return key != null && _bonusColors.TryGetValue(key, out Color c) ? c : DefaultBonusColors["skill"];
+            return key != null && _s.BonusColors.TryGetValue(key, out Color c) ? c : DefaultBonusColors["skill"];
         }
 
         public static ushort BonusHue(string key)
         {
             MaybeReload();
-            return key != null && _bonusHues.TryGetValue(key, out ushort h) ? h : DefaultBonusHues["skill"];
+            return key != null && _s.BonusHues.TryGetValue(key, out ushort h) ? h : DefaultBonusHues["skill"];
         }
 
         /// <summary>First collector rule matching the item, or false.</summary>
@@ -754,7 +719,7 @@ namespace ClassicUO.Game.Managers
             bool fixedItem = false)
         {
             MaybeReload();
-            foreach (RareRule rule in _rareRules)
+            foreach (RareRule rule in _s.RareRules)
             {
                 if ((!fixedItem || rule.Landmark) && rule.Matches(name, graphic, onGround, hue))
                 {
@@ -772,7 +737,7 @@ namespace ClassicUO.Game.Managers
         public static bool MatchMobile(string name, ushort body, ushort hue, out HighlightGrade grade, out string label)
         {
             MaybeReload();
-            foreach (MobileRule rule in _rareMobiles)
+            foreach (MobileRule rule in _s.RareMobiles)
             {
                 if (rule.Matches(name, body, hue))
                 {
@@ -800,7 +765,7 @@ namespace ClassicUO.Game.Managers
         }
 
         /// <summary>Bodies some creature rule names, so most mobiles skip the rules.</summary>
-        public static bool AnyMobileRules { get { MaybeReload(); return _rareMobiles.Length > 0; } }
+        public static bool AnyMobileRules { get { MaybeReload(); return _s.RareMobiles.Length > 0; } }
 
         public static LooseStyle LooseTown { get { MaybeReload(); return _looseTown; } }
         public static LooseStyle LooseHouse { get { MaybeReload(); return _looseHouse; } }
@@ -810,47 +775,31 @@ namespace ClassicUO.Game.Managers
         public static LooseStyle Secret(SecretKind kind)
         {
             MaybeReload();
-            return kind == SecretKind.Switch ? _secretSwitch : kind == SecretKind.Wall ? _secretWall : _secretDoor;
+            return kind == SecretKind.Switch ? _s.SecretSwitch : kind == SecretKind.Wall ? _s.SecretWall : _s.SecretDoor;
         }
 
         /// <summary>The guard-zone file in Data/Client that says where the towns are.</summary>
-        public static string LooseZones { get { MaybeReload(); return _looseZones; } }
+        public static string LooseZones { get { MaybeReload(); return _s.LooseZones; } }
 
         public static HighlightGrade RareContainer(uint serial)
         {
             MaybeReload();
-            return _rareContainers.TryGetValue(serial, out HighlightGrade g) ? g : HighlightGrade.None;
+            return _s.RareContainers.TryGetValue(serial, out HighlightGrade g) ? g : HighlightGrade.None;
         }
 
-        public static bool HasRareContainers { get { MaybeReload(); return _rareContainers.Count > 0; } }
+        public static bool HasRareContainers { get { MaybeReload(); return _s.RareContainers.Count > 0; } }
 
         /// <summary>Whether any rule reaches fixed ground items, so their names are worth asking for.</summary>
-        public static bool HasLandmarks
-        {
-            get
-            {
-                MaybeReload();
-                foreach (RareRule rule in _rareRules)
-                    if (rule.Landmark) return true;
-                return false;
-            }
-        }
+        public static bool HasLandmarks { get { MaybeReload(); return _s.HasLandmarks; } }
 
-        private static (string Name, ushort Hue, int Tier)[] ByLength((string Name, ushort Hue, int Tier)[] colors)
-        {
-            var sorted = ((string Name, ushort Hue, int Tier)[])colors.Clone();
-            Array.Sort(sorted, (a, b) => b.Name.Length.CompareTo(a.Name.Length));
-            return sorted;
-        }
-
-        public static int RareGraphicCount { get { MaybeReload(); return _rareGraphics.Count; } }
+        public static int RareGraphicCount { get { MaybeReload(); return _s.RareGraphics.Count; } }
 
         /// <summary>True when the item's OPL name matches a shard-custom rare.</summary>
         public static bool IsRareName(string name)
         {
             MaybeReload();
             if (string.IsNullOrEmpty(name)) return false;
-            foreach (string n in _rareNames)
+            foreach (string n in _s.RareNames)
                 if (name.IndexOf(n, StringComparison.OrdinalIgnoreCase) >= 0) return true;
             return false;
         }
@@ -858,36 +807,44 @@ namespace ClassicUO.Game.Managers
         public static bool IsRare(ushort graphic)
         {
             MaybeReload();
-            return _rareGraphics.Contains(graphic);
+            return _s.RareGraphics.Contains(graphic);
         }
 
         public static Color Slayer(string family)
         {
             MaybeReload();
-            return _slayers.TryGetValue(family, out Color c) ? c : Color.White;
+            return _s.Slayers.TryGetValue(family, out Color c) ? c : Color.White;
         }
 
         public static bool TryWand(string type, out Color color)
         {
             MaybeReload();
-            return _wands.TryGetValue(type, out color);
+            return _s.Wands.TryGetValue(type, out color);
         }
 
         /// <summary>Border colour for a potion keg's family; "unknown" for anything unlisted.</summary>
         public static Color Keg(string family)
         {
             MaybeReload();
-            if (family != null && _kegs.TryGetValue(family, out Color c)) return c;
-            return _kegs.TryGetValue("unknown", out Color u) ? u : DefaultKegs["unknown"];
+            if (family != null && _s.Kegs.TryGetValue(family, out Color c)) return c;
+            return _s.Kegs.TryGetValue("unknown", out Color u) ? u : DefaultKegs["unknown"];
         }
 
         /// <summary>Charge-type keys, longest first so "greater healing" beats "healing".</summary>
-        public static IEnumerable<string> WandKeysByLength()
+        public static string[] WandKeysByLength()
         {
             MaybeReload();
-            var keys = new List<string>(_wands.Keys);
-            keys.Sort((a, b) => b.Length.CompareTo(a.Length));
-            return keys;
+            return _s.WandKeysByLength;
+        }
+
+        /// <summary>Counts up each time a reload swaps in a new palette; a result computed from it is stale when this moves.</summary>
+        public static int Generation
+        {
+            get
+            {
+                MaybeReload();
+                return _generation;
+            }
         }
 
         private static void MaybeReload()
@@ -899,6 +856,9 @@ namespace ClassicUO.Game.Managers
 
             try
             {
+                if (_s == null)
+                    Apply(Snapshot.Defaults());
+
                 // No file: the compiled defaults stand. The tracked copy lives in the
                 // uo repo (configs/TazUO/Data/Client/appraisal_palette.json, symlinked
                 // in); the client no longer writes one, because rewriting a symlinked
@@ -913,398 +873,33 @@ namespace ClassicUO.Game.Managers
                 if (_loaded && mtime == _lastMtime)
                     return;
 
-                Load();
+                Apply(Snapshot.Parse(File.ReadAllText(PalettePath)));
                 _lastMtime = mtime;
                 _loaded = true;
             }
             catch (IOException)
             {
-                // Mid-write by an editor — try again on the next check.
+                // Mid-write by an editor: try again on the next check.
             }
-            catch (Exception ex) when (ex is JsonException || ex is InvalidOperationException)
+            catch (Exception ex)
             {
-                // A typo mid-edit. Keep what was loaded before and don't retry until the
-                // file changes again; one warning per broken save.
+                // A typo mid-edit. The snapshot is only swapped in once the whole file has
+                // parsed, so the palette keeps what it had; one warning per broken save.
                 _lastMtime = File.GetLastWriteTimeUtc(PalettePath);
                 _loaded = true;
                 Log.Warn("AppraisalPalette: " + ex.Message);
             }
         }
 
-        private static void Load()
+        private static void Apply(Snapshot snapshot)
         {
-            string json = File.ReadAllText(PalettePath);
-            using var doc = JsonDocument.Parse(json);
-            JsonElement root = doc.RootElement;
-
-            var tiers = new List<Color>();
-            if (root.TryGetProperty("tiers", out JsonElement te) && te.ValueKind == JsonValueKind.Array)
-            {
-                foreach (JsonElement e in te.EnumerateArray())
-                {
-                    if (e.ValueKind == JsonValueKind.String && TryHex(e.GetString(), out Color c))
-                        tiers.Add(c);
-                }
-            }
-            _tiers = tiers.Count == DefaultTiers.Length ? tiers.ToArray() : (Color[])DefaultTiers.Clone();
-
-            _unidentified = ReadColor(root, "unidentified", DefaultUnidentified);
-            _durabilityPip = ReadColor(root, "durabilityPip", DefaultDurabilityPip);
-            _genericWand = ReadColor(root, "genericWand", DefaultGenericWand);
-            _containerOutline = ReadColor(root, "containerOutline", DefaultContainerOutline);
-
-            var ramp = new List<Color>();
-            if (root.TryGetProperty("capacityRamp", out JsonElement cr) && cr.ValueKind == JsonValueKind.Array)
-                foreach (JsonElement e in cr.EnumerateArray())
-                    if (e.ValueKind == JsonValueKind.String && TryHex(e.GetString(), out Color cc)) ramp.Add(cc);
-            _capacityRamp = ramp.Count >= 2 ? ramp.ToArray() : (Color[])DefaultCapacityRamp.Clone();
-
-            var rnames = new List<string>();
-            if (root.TryGetProperty("rareNames", out JsonElement rn) && rn.ValueKind == JsonValueKind.Array)
-                foreach (JsonElement e in rn.EnumerateArray())
-                {
-                    string v = e.ValueKind == JsonValueKind.String ? e.GetString() : null;
-                    if (!string.IsNullOrWhiteSpace(v)) rnames.Add(v.Trim());
-                }
-            _rareNames = rnames.Count > 0 ? rnames.ToArray() : (string[])DefaultRareNames.Clone();
-
-            var rares = new HashSet<ushort>();
-            if (root.TryGetProperty("rareGraphics", out JsonElement re) && re.ValueKind == JsonValueKind.Array)
-            {
-                foreach (JsonElement e in re.EnumerateArray())
-                {
-                    // Accept both 0x1234 strings and plain numbers, since a hand-edited
-                    // list will naturally be written in hex.
-                    if (e.ValueKind == JsonValueKind.String
-                        && TryHexUShort(e.GetString(), out ushort gv)) rares.Add(gv);
-                    else if (e.ValueKind == JsonValueKind.Number
-                        && e.TryGetUInt16(out ushort nv)) rares.Add(nv);
-                }
-            }
-            _rareGraphics = rares.Count > 0 ? rares : new HashSet<ushort>(DefaultRareGraphics);
-
-            _topTierBorderBonus = root.TryGetProperty("topTierBorderBonus", out JsonElement tb)
-                                  && tb.TryGetInt32(out int tbv) && tbv >= 0 && tbv <= 4
-                                  ? tbv : DefaultTopTierBorderBonus;
-
-            _slayers = ReadMap(root, "slayers", DefaultSlayers, StringComparer.Ordinal);
-            _wands = ReadMap(root, "wands", DefaultWands, StringComparer.OrdinalIgnoreCase);
-            _kegs = ReadMap(root, "kegs", DefaultKegs, StringComparer.OrdinalIgnoreCase);
-
-            _treasureLevels = (Color[])DefaultTreasureLevels.Clone();
-            _treasureUnknown = DefaultTreasureUnknown;
-            _treasureSpent = DefaultTreasureSpent;
-            _treasureFacets = new(DefaultTreasureFacets, StringComparer.OrdinalIgnoreCase);
-            if (root.TryGetProperty("treasureMaps", out JsonElement tm) && tm.ValueKind == JsonValueKind.Object)
-            {
-                var levels = new List<Color>();
-                if (tm.TryGetProperty("levels", out JsonElement tl) && tl.ValueKind == JsonValueKind.Array)
-                    foreach (JsonElement e in tl.EnumerateArray())
-                        if (e.ValueKind == JsonValueKind.String && TryHex(e.GetString(), out Color lc)) levels.Add(lc);
-                if (levels.Count == DefaultTreasureLevels.Length)
-                    _treasureLevels = levels.ToArray();
-                _treasureUnknown = ReadColor(tm, "unknown", DefaultTreasureUnknown);
-                _treasureSpent = ReadColor(tm, "completed", DefaultTreasureSpent);
-                _treasureFacets = ReadMap(tm, "facets", DefaultTreasureFacets, StringComparer.OrdinalIgnoreCase);
-            }
-
-            _grades = ReadGrades(root);
-            _exceptional = ReadColor(root, "exceptional", DefaultExceptional);
-
-            _pulsePeriod = DefaultPulsePeriod;
-            _pulseFloor = DefaultPulseFloor;
-            if (root.TryGetProperty("pulse", out JsonElement pe) && pe.ValueKind == JsonValueKind.Object)
-            {
-                _pulsePeriod = ReadFloat(pe, "period", DefaultPulsePeriod, 0.2f, 10f);
-                _pulseFloor = ReadFloat(pe, "floor", DefaultPulseFloor, 0f, 1f);
-            }
-
-            _xrayChest = DefaultXrayChest;
-            _xrayLooted = DefaultXrayLooted;
-            _xrayCapacity = DefaultXrayCapacity;
-            _xrayCulledRange = DefaultXrayCulledRange;
-            if (root.TryGetProperty("xray", out JsonElement xe) && xe.ValueKind == JsonValueKind.Object)
-            {
-                _xrayChest = ReadFloat(xe, "chest", DefaultXrayChest, 0f, 1f);
-                _xrayLooted = ReadFloat(xe, "looted", DefaultXrayLooted, 0f, 1f);
-                _xrayCapacity = ReadFloat(xe, "capacity", DefaultXrayCapacity, 0f, 1f);
-                _xrayCulledRange = (int)ReadFloat(xe, "culledRange", DefaultXrayCulledRange, 0f, 40f);
-            }
-
-            _chimeGap = ReadFloat(root, "chimeGap", DefaultChimeGap, 0f, 60f);
-
-            var seeds = new List<(string, ushort, int)>();
-            var overrides = new Dictionary<string, Color>(StringComparer.OrdinalIgnoreCase);
-            if (root.TryGetProperty("seedColors", out JsonElement se) && se.ValueKind == JsonValueKind.Object)
-            {
-                foreach (JsonProperty p in se.EnumerateObject())
-                {
-                    if (p.Value.ValueKind != JsonValueKind.Object) continue;
-                    int hue = (int)ReadFloat(p.Value, "hue", -1, -1, 0xFFFF);
-                    int tier = (int)ReadFloat(p.Value, "tier", 1, 1, 4);
-                    if (hue < 0) continue;
-                    string key = p.Name.Trim().ToLowerInvariant();
-                    seeds.Add((key, (ushort)hue, tier));
-                    if (TryHex(Str(p.Value, "color"), out Color oc)) overrides[key] = oc;
-                }
-            }
-            _seedColors = seeds.Count > 0 ? seeds.ToArray() : DefaultSeedColors;
-            _seedColorsByLength = ByLength(_seedColors);
-            _seedOverride = overrides;
-            _plainSeed = ReadColor(root, "plainSeed", DefaultPlainSeed);
-
-            _plantTypes = ReadStrings(root, "plantTypes", DefaultPlantTypes);
-            _bonsaiCategories = ReadStrings(root, "bonsaiCategories", DefaultBonsaiCategories);
-
-            _bonusColors = ReadMap(root, "bonusColors", DefaultBonusColors, StringComparer.OrdinalIgnoreCase);
-            _bonusHues = new Dictionary<string, ushort>(DefaultBonusHues, StringComparer.OrdinalIgnoreCase);
-            if (root.TryGetProperty("bonusHues", out JsonElement bh) && bh.ValueKind == JsonValueKind.Object)
-                foreach (JsonProperty p in bh.EnumerateObject())
-                    if (p.Value.TryGetUInt16(out ushort hv)) _bonusHues[p.Name] = hv;
-
-            _rareRules = ReadRules(root);
-            _rareMobiles = ReadMobileRules(root);
-
-            _looseTown = DefaultLooseTown;
-            _looseHouse = DefaultLooseHouse;
-            _looseWild = DefaultLooseWild;
-            _looseStealable = DefaultLooseStealable;
-            _looseZones = DefaultLooseZones;
-            if (root.TryGetProperty("loose", out JsonElement lo) && lo.ValueKind == JsonValueKind.Object)
-            {
-                _looseTown = ReadLoose(lo, "town", DefaultLooseTown);
-                _looseHouse = ReadLoose(lo, "house", DefaultLooseHouse);
-                _looseWild = ReadLoose(lo, "wild", DefaultLooseWild);
-                _looseStealable = ReadLoose(lo, "stealable", DefaultLooseStealable);
-                string zones = Str(lo, "zones");
-                if (zones != null) _looseZones = zones.Trim();
-            }
-
-            _secretDoor = DefaultSecretDoor;
-            _secretSwitch = DefaultSecretSwitch;
-            _secretWall = DefaultSecretWall;
-            if (root.TryGetProperty("secrets", out JsonElement sec) && sec.ValueKind == JsonValueKind.Object)
-            {
-                _secretDoor = ReadLoose(sec, "door", DefaultSecretDoor);
-                _secretSwitch = ReadLoose(sec, "switch", DefaultSecretSwitch);
-                _secretWall = ReadLoose(sec, "wall", DefaultSecretWall);
-            }
-
-            _rareContainers = new Dictionary<uint, HighlightGrade>(DefaultRareContainers);
-            if (root.TryGetProperty("rareContainers", out JsonElement rc) && rc.ValueKind == JsonValueKind.Array)
-            {
-                _rareContainers.Clear();
-                foreach (JsonElement e in rc.EnumerateArray())
-                {
-                    if (e.ValueKind == JsonValueKind.Object
-                        && e.TryGetProperty("serial", out JsonElement sv) && sv.TryGetUInt32(out uint serial))
-                    {
-                        _rareContainers[serial] = ParseGrade(Str(e, "grade"), HighlightGrade.Rare);
-                    }
-                }
-            }
+            _s = snapshot;
+            _looseTown = snapshot.LooseTown;
+            _looseHouse = snapshot.LooseHouse;
+            _looseWild = snapshot.LooseWild;
+            _looseStealable = snapshot.LooseStealable;
+            _generation++;
         }
-
-        private static Color ReadColor(JsonElement root, string name, Color fallback) =>
-            TryHex(Str(root, name), out Color c) ? c : fallback;
-
-        private static string Str(JsonElement obj, string name) =>
-            obj.TryGetProperty(name, out JsonElement e) && e.ValueKind == JsonValueKind.String ? e.GetString() : null;
-
-        private static float ReadFloat(JsonElement obj, string name, float fallback, float min, float max)
-        {
-            if (obj.TryGetProperty(name, out JsonElement e) && e.ValueKind == JsonValueKind.Number
-                && e.TryGetDouble(out double v) && v >= min && v <= max)
-            {
-                return (float)v;
-            }
-            return fallback;
-        }
-
-        private static string[] ReadStrings(JsonElement root, string name, string[] fallback)
-        {
-            var list = new List<string>();
-            if (root.TryGetProperty(name, out JsonElement e) && e.ValueKind == JsonValueKind.Array)
-                foreach (JsonElement v in e.EnumerateArray())
-                    if (v.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(v.GetString()))
-                        list.Add(v.GetString().Trim().ToLowerInvariant());
-            return list.Count > 0 ? list.ToArray() : fallback;
-        }
-
-        private static HighlightGrade ParseGrade(string s, HighlightGrade fallback) =>
-            Enum.TryParse(s, true, out HighlightGrade g) && g != HighlightGrade.None ? g : fallback;
-
-        private static Dictionary<HighlightGrade, GradeStyle> ReadGrades(JsonElement root)
-        {
-            var map = new Dictionary<HighlightGrade, GradeStyle>(DefaultGrades);
-            if (!root.TryGetProperty("grades", out JsonElement ge) || ge.ValueKind != JsonValueKind.Object)
-                return map;
-
-            foreach (JsonProperty p in ge.EnumerateObject())
-            {
-                HighlightGrade g = ParseGrade(p.Name, HighlightGrade.None);
-                if (g == HighlightGrade.None || p.Value.ValueKind != JsonValueKind.Object) continue;
-
-                GradeStyle d = DefaultGrades[g];
-                JsonElement v = p.Value;
-                map[g] = new GradeStyle(
-                    TryHex(Str(v, "color"), out Color c) ? c : d.Color,
-                    ReadFloat(v, "alpha", d.Alpha, 0f, 1f),
-                    (int)ReadFloat(v, "weight", d.Weight, 1, 3),
-                    v.TryGetProperty("label", out JsonElement le) && (le.ValueKind == JsonValueKind.True || le.ValueKind == JsonValueKind.False)
-                        ? le.GetBoolean() : d.Label,
-                    (ushort)ReadFloat(v, "labelHue", d.LabelHue, 0, 0xFFFF),
-                    (ushort)ReadFloat(v, "sound", d.Sound, 0, 0xFFFF),
-                    ReadFloat(v, "xray", d.Xray, 0f, 1f),
-                    v.TryGetProperty("pulse", out JsonElement pe) && (pe.ValueKind == JsonValueKind.True || pe.ValueKind == JsonValueKind.False)
-                        ? pe.GetBoolean() : d.Pulse);
-            }
-            return map;
-        }
-
-        private static LooseStyle ReadLoose(JsonElement obj, string name, LooseStyle d)
-        {
-            if (!obj.TryGetProperty(name, out JsonElement e) || e.ValueKind != JsonValueKind.Object)
-                return d;
-            string label = e.TryGetProperty("label", out JsonElement le) && le.ValueKind == JsonValueKind.String
-                ? le.GetString() : d.Label;
-            return new LooseStyle(
-                TryHex(Str(e, "color"), out Color c) ? c : d.Color,
-                ReadFloat(e, "alpha", d.Alpha, 0f, 1f),
-                ReadFloat(e, "xray", d.Xray, 0f, 1f),
-                (int)ReadFloat(e, "weight", d.Weight, 1, 3),
-                ReadBool(e, "pulse") ?? d.Pulse,
-                string.IsNullOrWhiteSpace(label) ? null : label.Trim(),
-                (ushort)ReadFloat(e, "labelHue", d.LabelHue, 0, 0xFFFF),
-                (ushort)ReadFloat(e, "sound", d.Sound, 0, 0xFFFF));
-        }
-
-        private static bool? ReadBool(JsonElement obj, string name) =>
-            obj.TryGetProperty(name, out JsonElement e)
-            && (e.ValueKind == JsonValueKind.True || e.ValueKind == JsonValueKind.False)
-                ? e.GetBoolean() : null;
-
-        private static HashSet<ushort> ReadGraphics(JsonElement obj, string name)
-        {
-            if (!obj.TryGetProperty(name, out JsonElement ga) || ga.ValueKind != JsonValueKind.Array)
-                return null;
-            var graphics = new HashSet<ushort>();
-            foreach (JsonElement g in ga.EnumerateArray())
-            {
-                if (g.ValueKind == JsonValueKind.String && TryHexUShort(g.GetString(), out ushort gv)) graphics.Add(gv);
-                else if (g.ValueKind == JsonValueKind.Number && g.TryGetUInt16(out ushort nv)) graphics.Add(nv);
-            }
-            return graphics;
-        }
-
-        /// <summary>A hue list: numbers, "0x" strings, and [lo, hi] pairs for ranges.</summary>
-        private static HueSet ReadHues(JsonElement obj, string name)
-        {
-            if (!obj.TryGetProperty(name, out JsonElement ha) || ha.ValueKind != JsonValueKind.Array)
-                return null;
-            var set = new HueSet();
-            foreach (JsonElement h in ha.EnumerateArray())
-            {
-                if (h.ValueKind == JsonValueKind.Array && h.GetArrayLength() == 2
-                    && TryHue(h[0], out ushort lo) && TryHue(h[1], out ushort hi))
-                    set.Range(lo, hi);
-                else if (TryHue(h, out ushort v))
-                    set.Range(v, v);
-            }
-            return set.Empty ? null : set;
-        }
-
-        private static bool TryHue(JsonElement e, out ushort hue)
-        {
-            hue = 0;
-            if (e.ValueKind == JsonValueKind.String) return TryHexUShort(e.GetString(), out hue);
-            return e.ValueKind == JsonValueKind.Number && e.TryGetUInt16(out hue);
-        }
-
-        /// <summary>A rule's grade: "none" is allowed and means "not a collectible".</summary>
-        private static HighlightGrade RuleGrade(JsonElement e) =>
-            string.Equals(Str(e, "grade"), "none", StringComparison.OrdinalIgnoreCase)
-                ? HighlightGrade.None
-                : ParseGrade(Str(e, "grade"), HighlightGrade.Rare);
-
-        private static MobileRule[] ReadMobileRules(JsonElement root)
-        {
-            if (!root.TryGetProperty("rareMobiles", out JsonElement re) || re.ValueKind != JsonValueKind.Array)
-                return DefaultRareMobiles;
-
-            var rules = new List<MobileRule>();
-            foreach (JsonElement e in re.EnumerateArray())
-            {
-                if (e.ValueKind != JsonValueKind.Object) continue;
-                string name = Str(e, "name");
-                HashSet<ushort> bodies = ReadGraphics(e, "bodies");
-                bool? hued = ReadBool(e, "hued");
-                if (string.IsNullOrWhiteSpace(name) && (bodies == null || bodies.Count == 0)) continue;
-                HighlightGrade g = RuleGrade(e);
-                if (g == HighlightGrade.None) continue;
-                rules.Add(new MobileRule(name?.Trim(), bodies, hued, g, Str(e, "label"),
-                    ReadHues(e, "hues"), ReadHues(e, "exceptHues")));
-            }
-            return rules.ToArray();
-        }
-
-        private static RareRule[] ReadRules(JsonElement root)
-        {
-            if (!root.TryGetProperty("rareRules", out JsonElement re) || re.ValueKind != JsonValueKind.Array)
-                return DefaultRareRules;
-
-            var rules = new List<RareRule>();
-            foreach (JsonElement e in re.EnumerateArray())
-            {
-                if (e.ValueKind != JsonValueKind.Object) continue;
-
-                string name = Str(e, "name");
-                HashSet<ushort> graphics = ReadGraphics(e, "graphics");
-                bool? onGround = ReadBool(e, "onGround");
-
-                if (string.IsNullOrWhiteSpace(name) && (graphics == null || graphics.Count == 0)) continue;
-                rules.Add(new RareRule(name?.Trim(), graphics, onGround,
-                    RuleGrade(e), Str(e, "label"), ReadBool(e, "hued"),
-                    ReadHues(e, "hues"), ReadHues(e, "exceptHues"), ReadBool(e, "landmark") == true));
-            }
-            return rules.ToArray();
-        }
-
-        private static Dictionary<string, Color> ReadMap(
-            JsonElement root, string name, Dictionary<string, Color> fallback, StringComparer cmp)
-        {
-            var map = new Dictionary<string, Color>(fallback, cmp);
-            if (root.TryGetProperty(name, out JsonElement e) && e.ValueKind == JsonValueKind.Object)
-            {
-                foreach (JsonProperty p in e.EnumerateObject())
-                {
-                    if (p.Value.ValueKind == JsonValueKind.String && TryHex(p.Value.GetString(), out Color c))
-                        map[p.Name] = c;
-                }
-            }
-            return map;
-        }
-
-        private static bool TryHexUShort(string s, out ushort value)
-        {
-            value = 0;
-            if (string.IsNullOrWhiteSpace(s)) return false;
-            s = s.Trim();
-            if (s.StartsWith("0x", StringComparison.OrdinalIgnoreCase)) s = s.Substring(2);
-            return ushort.TryParse(s, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out value);
-        }
-
-        private static bool TryHex(string s, out Color color)
-        {
-            color = Color.White;
-            if (string.IsNullOrWhiteSpace(s)) return false;
-            s = s.Trim().TrimStart('#');
-            if (s.Length != 6) return false;
-            if (!int.TryParse(s, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out int v)) return false;
-            color = new Color((v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF);
-            return true;
-        }
-
     }
 
     /// <summary>How loud a collectible is; see AppraisalPalette's grade notes.</summary>
