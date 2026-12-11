@@ -39,8 +39,8 @@ namespace ClassicUO.Game.Managers
         /// <summary>A place to climb from is worth showing this many steps off.</summary>
         private const int CLIMB_STEPS = 24;
         private const int OUTCOME_MS = 3000;
-        /// <summary>Two standing heights nearer than this are one level: a stair and its foot.</summary>
-        private const int LEVEL = 6;
+        /// <summary>A walk reaches a destination if it stands this near its height: slopes and stairs stand a little off the average.</summary>
+        private const int WALK_Z_TOLERANCE = 5;
         /// <summary>A walk this many steps longer than the straight one is as good as none for the shading.</summary>
         private const float DETOUR_STEPS = 24f;
         /// <summary>The cast is 1.1 s; past this with no cursor it has failed unseen.</summary>
@@ -334,7 +334,7 @@ namespace ClassicUO.Game.Managers
             {
                 foreach ((int other, bool otherOnly) in levels)
                 {
-                    if (otherOnly == only && Math.Abs(other - z) <= LEVEL)
+                    if (otherOnly == only && Math.Abs(other - z) <= TeleportSecrets.LEVEL)
                         return true;
                 }
             }
@@ -700,7 +700,7 @@ namespace ClassicUO.Game.Managers
             _queue.Enqueue((x, y, z, steps));
         }
 
-        /// <summary>Steps on foot to the tile at about z, or -1. Slopes and stairs stand a little off the average.</summary>
+        /// <summary>Steps on foot to the tile at about z, or -1.</summary>
         public int WalkSteps(int x, int y, int z)
         {
             int best = -1;
@@ -709,7 +709,7 @@ namespace ClassicUO.Game.Managers
             {
                 foreach ((int sz, int steps) in stands)
                 {
-                    if (Math.Abs(sz - z) <= 5 && (best < 0 || steps < best))
+                    if (Math.Abs(sz - z) <= WALK_Z_TOLERANCE && (best < 0 || steps < best))
                         best = steps;
                 }
             }
