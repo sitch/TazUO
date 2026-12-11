@@ -140,7 +140,7 @@ namespace ClassicUO.Game.Managers
             if (style.Alpha <= 0f && style.Xray <= 0f)
                 return false;
             Color c = style.Color;
-            float alpha = style.Alpha * (style.Pulse ? AppraisalPalette.Pulse(Time.Ticks) : 1f);
+            float alpha = style.CurrentAlpha();
             look.Top = new Color(c.R, c.G, c.B, (byte)(255 * alpha));
             look.Weight = style.Weight;
             look.Xray = style.Xray;
@@ -398,7 +398,7 @@ namespace ClassicUO.Game.Managers
                 return false;
 
             GradeStyle style = AppraisalPalette.Grade(grade);
-            float alpha = style.Alpha * (style.Pulse ? AppraisalPalette.Pulse(Time.Ticks) : 1f);
+            float alpha = style.CurrentAlpha();
             Color c = style.Color;
             look.Top = new Color(c.R, c.G, c.B, (byte)(255 * alpha));
             look.Grade = grade;
@@ -464,7 +464,7 @@ namespace ClassicUO.Game.Managers
             look = default;
             ItemAppraisal.Result r = ItemAppraisal.Appraise(world, item.Serial);
 
-            Color? top = r.Outline ?? r.WandColor;
+            Color? top = r.BorderColor;
             if (!top.HasValue && !r.Exceptional)
                 return false;
 
@@ -472,7 +472,7 @@ namespace ClassicUO.Game.Managers
             if (r.Rare)
             {
                 GradeStyle style = AppraisalPalette.Grade(r.Grade);
-                float alpha = style.Alpha * (style.Pulse ? AppraisalPalette.Pulse(Time.Ticks) : 1f);
+                float alpha = style.CurrentAlpha();
 
                 look.Grade = r.Grade;
                 look.Weight = style.Weight;
@@ -508,7 +508,7 @@ namespace ClassicUO.Game.Managers
             }
             else
             {
-                look.Top = top ?? AppraisalPalette.Exceptional;
+                look.Top = r.SurfaceOutline.Value;
                 look.Xray = top.HasValue ? LootXray : 0f;
                 if (r.BorderTier >= 5 && (r.Kind == AppraisalKind.Weapon || r.Kind == AppraisalKind.Armor))
                     look.Weight = 2;
@@ -516,8 +516,7 @@ namespace ClassicUO.Game.Managers
 
             // Exceptional rides the lower edge of a tier or unidentified outline: an
             // exceptional Ruin weapon is white into copper, a plain Ruin one white.
-            if (r.Exceptional && top.HasValue && !look.Bottom.HasValue)
-                look.Bottom = AppraisalPalette.Exceptional;
+            look.Bottom ??= r.ExceptionalEdge;
 
             return true;
         }

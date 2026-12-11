@@ -940,6 +940,9 @@ namespace ClassicUO.Game.Managers
             Xray = xray;
             Pulse = pulse;
         }
+
+        /// <summary>Alpha now: the grade's, breathing between the palette's pulse floor and 1 when it pulses.</summary>
+        public float CurrentAlpha() => Alpha * (Pulse ? AppraisalPalette.Pulse(Time.Ticks) : 1f);
     }
 
     internal sealed class RareRule
@@ -1127,5 +1130,8 @@ namespace ClassicUO.Game.Managers
         }
 
         public bool Warns => Label != null || Sound != 0;
+
+        /// <summary>Alpha now: the style's, breathing between the palette's pulse floor and 1 when it pulses.</summary>
+        public float CurrentAlpha() => Alpha * (Pulse ? AppraisalPalette.Pulse(Time.Ticks) : 1f);
     }
 }

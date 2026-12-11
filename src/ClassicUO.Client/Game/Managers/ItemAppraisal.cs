@@ -250,6 +250,23 @@ namespace ClassicUO.Game.Managers
                 : MapTattered ? 0.34f
                 : 0.67f;
 
+            /// <summary>The tier, unidentified or wand colour: what a border says before Exceptional.</summary>
+            public Color? BorderColor => Outline ?? WandColor;
+
+            /// <summary>
+            /// The one colour for a surface with a single channel (the world, the classic
+            /// container gump), where a wand's type has to ride on the outline too and an
+            /// Exceptional item with nothing else takes copper.
+            /// </summary>
+            public Color? SurfaceOutline => BorderColor ?? (Exceptional ? AppraisalPalette.Exceptional : null);
+
+            /// <summary>
+            /// Copper for the lower edge of a single-channel outline, when Exceptional rides
+            /// under another colour: an exceptional Ruin weapon is white into copper, a plain
+            /// Ruin one white.
+            /// </summary>
+            public Color? ExceptionalEdge => Exceptional && BorderColor.HasValue ? AppraisalPalette.Exceptional : null;
+
             /// <summary>Left-bar color for a wand, from the live palette.</summary>
             public Color? WandColor
             {
@@ -1096,17 +1113,6 @@ namespace ClassicUO.Game.Managers
             if (text.IndexOf("charges", StringComparison.OrdinalIgnoreCase) >= 0)
                 return string.Empty;   // chargeable, type unknown -> generic color
             return null;
-        }
-
-        /// <summary>
-        /// Single color for surfaces that have only one channel — the world view and the
-        /// classic container gump, where there are no edge bars. There the wand type has
-        /// to ride on the outline, since it's the only thing available.
-        /// </summary>
-        public static Color? OutlineFor(World world, uint serial)
-        {
-            Result r = Appraise(world, serial);
-            return r.Outline ?? r.WandColor ?? (r.Exceptional ? AppraisalPalette.Exceptional : null);
         }
     }
 }

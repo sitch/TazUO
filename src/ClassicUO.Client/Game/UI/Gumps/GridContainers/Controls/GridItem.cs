@@ -965,7 +965,7 @@ public class GridItem : Control
                 {
                     GradeStyle style = AppraisalPalette.Grade(appraisal.Grade);
                     thickness = Math.Max(1, _profile.GridHighlightSize + style.Weight - 1);
-                    outlineHueVec.Z = style.Alpha * (style.Pulse ? AppraisalPalette.Pulse(Time.Ticks) : 1f);
+                    outlineHueVec.Z = style.CurrentAlpha();
                 }
 
                 DrawHighlightBorder(batcher, itemCellBounds, borderTexture, outlineHueVec, thickness);

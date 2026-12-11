@@ -184,7 +184,7 @@ namespace ClassicUO.Game.UI.Controls
                 }
 
                 ItemAppraisal.Result ar = ItemAppraisal.Appraise(_gump.World, LocalSerial);
-                Color? appraised = ar.Outline ?? ar.WandColor ?? (ar.Exceptional ? AppraisalPalette.Exceptional : null);
+                Color? appraised = ar.SurfaceOutline;
 
                 if (appraised.HasValue)
                 {
@@ -195,15 +195,11 @@ namespace ClassicUO.Game.UI.Controls
                     float outlineAlpha = 1f;
                     if (ar.Rare && ar.Outline == ar.Accent)
                     {
-                        GradeStyle style = AppraisalPalette.Grade(ar.Grade);
-                        outlineAlpha = style.Alpha * (style.Pulse ? AppraisalPalette.Pulse(Time.Ticks) : 1f);
+                        outlineAlpha = AppraisalPalette.Grade(ar.Grade).CurrentAlpha();
                     }
                     Vector3? outlineEnd = null;
-                    if (ar.Exceptional && (ar.Outline ?? ar.WandColor).HasValue)
-                    {
-                        Color ec = AppraisalPalette.Exceptional;
+                    if (ar.ExceptionalEdge is Color ec)
                         outlineEnd = new Vector3(ec.R / 255f, ec.G / 255f, ec.B / 255f);
-                    }
 
                     // Scale is expressed per-axis rather than as Vector2.One because the
                     // container gump may have resized us: ContainerGump multiplies
