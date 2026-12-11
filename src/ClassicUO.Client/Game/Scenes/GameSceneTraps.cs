@@ -60,7 +60,7 @@ namespace ClassicUO.Game.Scenes
                         int ring = Math.Max(Math.Abs(dx), Math.Abs(dy));
                         bool hurts = ring <= art.Hurt;
                         float depth = TrapDepth(x, y, t.Z);
-                        TrapDiamond(x, y, t.Z, out Vector2 pos, out UltimaBatcher2D.YOffsets off);
+                        LevelDiamond(x, y, t.Z, out Vector2 pos, out UltimaBatcher2D.YOffsets off);
 
                         if (ring == 0)
                         {
@@ -100,9 +100,6 @@ namespace ClassicUO.Game.Scenes
             if (DungeonTraps.Near.Count == 0 || _world.Player == null)
                 return;
 
-            Texture2D plate = SolidColorTextureCache.GetTexture(new Color(0x0d, 0x10, 0x17));
-            Texture2D rule = SolidColorTextureCache.GetTexture(TrapHurt);
-
             IReadOnlyList<DungeonTraps.Trap> traps = DungeonTraps.Near;
 
             for (int n = 0; n < traps.Count; n++)
@@ -112,7 +109,7 @@ namespace ClassicUO.Game.Scenes
                 if (t.Z > _maxGroundZ)
                     continue;
 
-                TrapDiamond(t.X, t.Y, t.Z, out Vector2 pos, out UltimaBatcher2D.YOffsets off);
+                LevelDiamond(t.X, t.Y, t.Z, out Vector2 pos, out UltimaBatcher2D.YOffsets off);
                 if (!t.Art.Field)
                     EdgeTeleportDiamond(batcher, pos, off, TrapHurt, TRAP_XRAY, 1f, 0f, true, true, true, true);
 
@@ -124,22 +121,9 @@ namespace ClassicUO.Game.Scenes
                 _labelStack[key] = stacked + 1;
 
                 RenderedText rt = HighlightLabel(t.Art.Label, TRAP_HUE_TEXT);
-                int w = rt.Width + 6;
-                int h = rt.Height + 1;
-                int lx = (int)pos.X + 22 - (w >> 1);
-                int ly = (int)pos.Y - off.Top - h - 6 - stacked * (h + 2);
-                batcher.Draw(plate, new Rectangle(lx, ly, w, h), new Vector3(0, 0, 0.78f));
-                batcher.Draw(rule, new Rectangle(lx, ly + h - 1, w, 1), new Vector3(0, 0, 1f));
-                rt.Draw(batcher, lx + 3, ly, 1f);
+                int bottom = (int)pos.Y - off.Top - 6 - stacked * (PlateHeight(rt, 1) + 2);
+                DrawPlateLabel(batcher, rt, (int)pos.X + 22, bottom, TrapHurt, 1, 1, 0.78f);
             }
-        }
-
-        /// <summary>A level diamond at z: dungeon floors are flat, and a trap's reach is a square at its height.</summary>
-        private void TrapDiamond(int x, int y, int z, out Vector2 pos, out UltimaBatcher2D.YOffsets off)
-        {
-            pos = new Vector2((x - y) * 22 - _offset.X - 22, (x + y) * 22 - _offset.Y - 22);
-            int level = z << 2;
-            off = new UltimaBatcher2D.YOffsets { Top = level, Right = level, Left = level, Bottom = level };
         }
 
         /// <summary>As View.CalculateDepthZ gives a floor at x,y,z, a hair over it like the Teleport tiles.</summary>

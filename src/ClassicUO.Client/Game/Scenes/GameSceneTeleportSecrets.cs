@@ -229,8 +229,11 @@ namespace ClassicUO.Game.Scenes
                 DrawTeleportBadge(batcher, box, "★", TeleportSecretShade(_teleportSecrets[i]), over ? 1f : TELEPORT_HINT_ALPHA, over ? 1f : TELEPORT_HINT_ALPHA);
             }
 
-            foreach (TeleportClimbs.Climb c in t.Climbs)
+            IReadOnlyList<TeleportClimbs.Climb> climbs = t.Climbs;
+
+            for (int n = 0; n < climbs.Count; n++)
             {
+                TeleportClimbs.Climb c = climbs[n];
                 Vector2 from = TeleportPoint(c.From.X, c.From.Y, c.From.Z), to = TeleportPoint(c.X, c.Y, c.Z);
                 var box = new Rectangle((int)from.X - 10, (int)from.Y - 9, 20, 18);
                 bool over = overWorld && box.Contains(mouse);
@@ -250,26 +253,14 @@ namespace ClassicUO.Game.Scenes
 
             TeleportTargets.Destination d = t.Destinations[hovered];
             int range = Math.Max(Math.Abs(d.Object.X - _world.Player.X), Math.Abs(d.Object.Y - _world.Player.Y));
-            string name = _teleportSecrets[hovered] switch
-            {
-                TeleportSecret.Gap => "★ Through a gap",
-                TeleportSecret.Ledge => "★ Nook",
-                TeleportSecret.Hidden => "★ Out of sight",
-                TeleportSecret.Building => t.UnderCover(d.Object.X, d.Object.Y, d.Z) ? "★ Upstairs" : "★ On the building",
-                _ => "★ Teleport",
-            };
+            string name = SecretName(_teleportSecrets[hovered], t, d.Object.X, d.Object.Y, d.Z, "★ Teleport");
             string text = d.Walk < 0 ? $"{name} · {range} · no walk" : $"{name} · {range} (walk {d.Walk})";
             DrawTeleportHintText(batcher, TeleportStar(hovered), text, TeleportSecretShade(_teleportSecrets[hovered]));
         }
 
         private void DrawTeleportHintText(UltimaBatcher2D batcher, Rectangle box, string text, Color color)
         {
-            RenderedText rt = HighlightLabel(text, TELEPORT_HUE_TEXT);
-            int w = rt.Width + 6, h = rt.Height + 3;
-            int lx = box.X + box.Width / 2 - (w >> 1), ly = box.Y - h - 4;
-            batcher.Draw(SolidColorTextureCache.GetTexture(new Color(0x0d, 0x10, 0x17)), new Rectangle(lx, ly, w, h), new Vector3(0, 0, 0.8f));
-            batcher.Draw(SolidColorTextureCache.GetTexture(color), new Rectangle(lx, ly + h - 2, w, 2), new Vector3(0, 0, 1f));
-            rt.Draw(batcher, lx + 3, ly, 1f);
+            DrawPlateLabel(batcher, HighlightLabel(text, TELEPORT_HUE_TEXT), box.X + box.Width / 2, box.Y - 4, color, 2, 3, 0.8f);
         }
 
         private static Color TeleportSecretShade(TeleportSecret secret) =>
@@ -278,7 +269,7 @@ namespace ClassicUO.Game.Scenes
         private void DrawTeleportBadge(UltimaBatcher2D batcher, Rectangle box, string glyph, Color color, float alpha, float whole = 1f)
         {
             batcher.Draw(SolidColorTextureCache.GetTexture(color), box, new Vector3(0, 0, alpha));
-            batcher.Draw(SolidColorTextureCache.GetTexture(new Color(0x0d, 0x10, 0x17)), new Rectangle(box.X + 1, box.Y + 1, box.Width - 2, box.Height - 2), new Vector3(0, 0, 0.85f * whole));
+            batcher.Draw(SolidColorTextureCache.GetTexture(LabelPlate), new Rectangle(box.X + 1, box.Y + 1, box.Width - 2, box.Height - 2), new Vector3(0, 0, 0.85f * whole));
             RenderedText rt = HighlightLabel(glyph, TELEPORT_HUE_TEXT);
             rt.Draw(batcher, box.X + (box.Width - rt.Width) / 2, box.Y + (box.Height - rt.Height) / 2, whole);
         }
@@ -288,8 +279,11 @@ namespace ClassicUO.Game.Scenes
         {
             Texture2D line = SolidColorTextureCache.GetTexture(TeleportBuilding);
 
-            foreach (TeleportClimbs.Climb c in TeleportTargets.Instance.Climbs)
+            IReadOnlyList<TeleportClimbs.Climb> climbs = TeleportTargets.Instance.Climbs;
+
+            for (int n = 0; n < climbs.Count; n++)
             {
+                TeleportClimbs.Climb c = climbs[n];
                 Vector2 from = TeleportPoint(c.From.X, c.From.Y, c.From.Z), to = TeleportPoint(c.X, c.Y, c.Z);
                 var level = new UltimaBatcher2D.YOffsets();
                 Vector2 tile = new(from.X - 22, from.Y - 22);
@@ -304,42 +298,14 @@ namespace ClassicUO.Game.Scenes
             }
         }
 
-        /// <summary>The middle of the tile on the screen's plane.</summary>
-        private Vector2 TeleportPoint(int x, int y, int z) => new((x - y) * 22 - _offset.X, (x + y) * 22 - _offset.Y - (z << 2));
-
-        /// <summary>The climbs, "x y z steps to-x to-y to-z" a line, for a script.</summary>
-        public string TeleportClimbsFound()
-        {
-            var found = new List<string>();
-
-            foreach (TeleportClimbs.Climb c in TeleportTargets.Instance.Climbs)
-                found.Add($"{c.From.X} {c.From.Y} {c.From.Z} {c.From.Steps} {c.X} {c.Y} {c.Z}");
-
-            return string.Join('\n', found);
-        }
-
-        /// <summary>"kind x y z walk hidden" of each find, for a script that puts them to the server (teleport_check).</summary>
-        public string TeleportFinds()
-        {
-            var found = new List<string>();
-
-            for (int i = 0; _teleportTargets && i < _teleportSecrets.Length && i < _teleportSpots.Count; i++)
-            {
-                TeleportSecrets.Spot s = _teleportSpots[i];
-
-                if (_teleportSecrets[i] != TeleportSecret.None)
-                    found.Add($"{_teleportSecrets[i]} {s.X} {s.Y} {s.Z} {s.Walk} {(s.Hidden ? 1 : 0)}");
-            }
-
-            return string.Join('\n', found);
-        }
+        /// <summary>The middle of the tile on the screen's plane, at height z.</summary>
+        private Vector2 TeleportPoint(int x, int y, int z) => TileCenter(x, y) - new Vector2(0, z << 2);
 
         private Rectangle TeleportStar(int i)
         {
             TeleportTargets.Destination d = TeleportTargets.Instance.Destinations[i];
-            int cx = (d.Object.X - d.Object.Y) * 22 - _offset.X;
-            int cy = (d.Object.X + d.Object.Y) * 22 - _offset.Y - (d.Z << 2);
-            return new Rectangle(cx - 10, cy - 9, 20, 18);
+            Vector2 center = TeleportPoint(d.Object.X, d.Object.Y, d.Z);
+            return new Rectangle((int)center.X - 10, (int)center.Y - 9, 20, 18);
         }
 
         /// <summary>
@@ -382,10 +348,9 @@ namespace ClassicUO.Game.Scenes
                 if (taken || d.Object.IsDestroyed || !(_teleportHidden[i] || _teleportSecrets[i] != TeleportSecret.None))
                     continue;
 
-                int dx = Math.Abs(mouse.X - ((d.Object.X - d.Object.Y) * 22 - _offset.X));
-                int dy = Math.Abs(mouse.Y - ((d.Object.X + d.Object.Y) * 22 - _offset.Y - (d.Z << 2)));
+                Vector2 center = TeleportPoint(d.Object.X, d.Object.Y, d.Z);
 
-                if (dx + dy <= 22)
+                if (Math.Abs(mouse.X - center.X) + Math.Abs(mouse.Y - center.Y) <= 22)
                 {
                     secret = _teleportSecrets[i];
                     return d.Object;
