@@ -19,11 +19,56 @@ public class SpellRangeInfo
     public ushort CursorHue { get; set; } = 10;
     public int MaxDuration { get; set; } = 10;
     public bool IsLinear { get; set; } = false;
-    public double CastTime { get; set; } = 0.0;
+
+    private double _castTime;
+    private double _recoveryTime;
+
+    /// <summary>
+    /// Seconds to cast: the shard's measured time while <see cref="ShardCastTime"/> is set, else the
+    /// player's own. Setting it sets the player's own, which is all that is saved
+    /// (<see cref="SavedCastTime"/>).
+    /// </summary>
+    [JsonIgnore]
+    public double CastTime
+    {
+        get => ShardCastTime ?? _castTime;
+        set => _castTime = value;
+    }
+
+    /// <summary>The player's own cast time, as saved; never the shard's overlay.</summary>
+    [JsonPropertyName("CastTime")]
+    public double SavedCastTime
+    {
+        get => _castTime;
+        set => _castTime = value;
+    }
+
+    /// <summary>The shard's cast time for this spell, set by <see cref="ShardSpellTimings"/>; never saved.</summary>
+    [JsonIgnore]
+    public double? ShardCastTime { get; set; }
     public bool ShowCastRangeDuringCasting { get; set; } = false;
     public bool FreezeCharacterWhileCasting { get; set; } = false;
     public bool ExpectTargetCursor { get; set; } = false;
-    public double RecoveryTime { get; set; } = 0.0;
+
+    /// <summary>As <see cref="CastTime"/>, for the time to recover after the cast.</summary>
+    [JsonIgnore]
+    public double RecoveryTime
+    {
+        get => ShardRecoveryTime ?? _recoveryTime;
+        set => _recoveryTime = value;
+    }
+
+    /// <summary>The player's own recovery time, as saved; never the shard's overlay.</summary>
+    [JsonPropertyName("RecoveryTime")]
+    public double SavedRecoveryTime
+    {
+        get => _recoveryTime;
+        set => _recoveryTime = value;
+    }
+
+    /// <summary>The shard's recovery time for this spell, set by <see cref="ShardSpellTimings"/>; never saved.</summary>
+    [JsonIgnore]
+    public double? ShardRecoveryTime { get; set; }
     public string School { get; set; } = "";
     public int MaxFasterCasting { get; set; } = 0;
     public int MaxFasterCastRecovery { get; set; } = 0;
