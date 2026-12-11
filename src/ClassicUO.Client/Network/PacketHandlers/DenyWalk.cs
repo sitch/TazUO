@@ -20,15 +20,11 @@ internal static class DenyWalk
 
         world.Player.Walker.DenyWalk(seq, x, y, z);
 
-        // Assign the new facing without re-entering the door scan — we call
-        // TryOpenDoors explicitly below with the right semantics. Without the
-        // suppression bracket, the Direction setter fires OnDirectionChanged
-        // (when the facing actually changes) which would do a redundant first
-        // scan with includeOpen=false, and the explicit call below could then
-        // toggle a different door across the two scans.
-        world.Player.BeginSuppressDoorScan();
-        try { world.Player.Direction = direction; }
-        finally { world.Player.EndSuppressDoorScan(); }
+        // A changed facing scans for doors by itself (OnDirectionChanged) before the calls
+        // below. That is harmless: every scan tries the door straight ahead first, so the
+        // facing's scan can only click the door these calls would have clicked, and the global
+        // click cap then makes them report it handled.
+        world.Player.Direction = direction;
 
         // Two-phase: try to OPEN a closed blocker first. Only if the half-plane
         // contains no closed candidate at all do we fall back to includeOpen=true

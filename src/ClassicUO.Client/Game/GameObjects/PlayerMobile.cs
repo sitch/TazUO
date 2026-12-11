@@ -68,37 +68,7 @@ namespace ClassicUO.Game.GameObjects
         public readonly HashSet<uint> AutoOpenedCorpses = new HashSet<uint>();
         public readonly HashSet<uint> ManualOpenedCorpses = new HashSet<uint>();
 
-        // Offset vector indexed by (Direction & Direction.Mask). Matches the
-        // Pathfinder _offsetX/Y tables.
-        private static readonly int[] _doorScanOffsetX = { 0, 1, 1, 1, 0, -1, -1, -1 };
-        private static readonly int[] _doorScanOffsetY = { -1, -1, 0, 1, 1, 1, 0, -1 };
-        // Per-door click debounce — see TryOpenDoors.
-        private const uint DOOR_REOPEN_COOLDOWN_MS = 1000;
-        // Inter-click rate cap across all door serials. Matches the shard's
-        // measured 0.3 s use-object cooldown so a running burst can't
-        // out-pace the server's rate-limit.
-        private const uint DOOR_GLOBAL_COOLDOWN_MS = 300;
-        // Trim each door tick table when it grows beyond this many entries.
-        private const int DOOR_CLICK_CACHE_TRIM_THRESHOLD = 32;
-        private readonly Dictionary<uint, uint> _recentDoorClickTicks = new();
-        private uint _lastDoorClickTicks;
-        // Door ownership. The client only ever shuts a door it opened itself: a door
-        // someone else opened may be locked against us, and closing it shuts them (or
-        // us) out. A click on a closed door is pending until the server shows that door
-        // open; seen open within the confirm window, the door is ours until it is seen
-        // closed. An open arriving later is someone else's doing.
-        private const uint DOOR_OPEN_CONFIRM_MS = 1000;
-        // Safety net for a close we never saw (out of range, missed update). ServUO's
-        // doors swing shut on their own after 20 s, so ownership past that is stale.
-        private const uint DOOR_OWNED_MS = 20000;
-        private readonly Dictionary<uint, uint> _pendingDoorOpens = new();
-        private readonly Dictionary<uint, uint> _doorsOpenedByMe = new();
-        // While set, OnDirectionChanged does not call TryOpenDoors. DenyWalk
-        // uses this to assign Direction without re-entering the door scan,
-        // since it calls TryOpenDoors explicitly one line later. Toggle only
-        // via BeginSuppressDoorScan / EndSuppressDoorScan so the flag is
-        // cleared in a finally even if the setter throws.
-        private bool _suppressDoorScanOnDirectionChange;
+        private readonly DoorClickLedger _doors = new();
 
         public short ColdResistance;
         public short DamageIncrease;
@@ -460,23 +430,22 @@ namespace ClassicUO.Game.GameObjects
         protected override void OnDirectionChanged()
         {
             base.OnDirectionChanged();
-            if (_suppressDoorScanOnDirectionChange) return;
             TryOpenDoors();
         }
-
-        internal void BeginSuppressDoorScan() => _suppressDoorScanOnDirectionChange = true;
-        internal void EndSuppressDoorScan() => _suppressDoorScanOnDirectionChange = false;
 
         // Public so the DenyWalk packet handler can also trigger this when the player
         // bumps into a door while already facing it (no position/direction change → the
         // OnPositionChanged/OnDirectionChanged hooks below don't fire).
         //
         // Acts only on doors in the player's forward half-plane (the 3 tiles in facing
-        // direction, by dx*fdx + dy*fdy > 0). Doors sideways or behind are ignored — so
-        // a hard turn at a corner near a door can't re-trigger a double-click on the
-        // just-passed door. A per-serial cooldown is a second defense, because the
-        // client's local graphic state can lag the actual door state. A global cooldown
-        // bounds total click traffic to the shard's measured 0.3 s use-object rate-limit.
+        // direction, by dx*fdx + dy*fdy > 0), the tile straight ahead first (DoorScan), and
+        // looks those tiles up rather than scanning the world. Doors sideways or behind are
+        // ignored — so a hard turn at a corner near a door can't re-trigger a double-click on
+        // the just-passed door. A per-serial cooldown is a second defense, because the
+        // client's local graphic state can lag the actual door state; a door that stays shut
+        // after a click (locked) is left alone for a few seconds (DoorClickLedger). A global
+        // cooldown bounds total click traffic to the shard's measured 0.3 s use-object
+        // rate-limit.
         //
         // Open or closed is read from the graphic (DoorData), never IsImpassable: this
         // shard's tiledata marks open and closed doors alike impassable, so that test
@@ -506,109 +475,65 @@ namespace ClassicUO.Game.GameObjects
         // no other action of his). So mounted, the movement scan clicks only the door
         // straight ahead, the one the next step goes through, never one ridden past;
         // `blocked` (DenyWalk: the server refused the step) keeps the whole
-        // half-plane, since then a door is what stands in the way.
+        // half-plane, since then a door is what stands in the way. That the straight-ahead
+        // tile always comes first is what lets DenyWalk set the facing and let its hook scan
+        // run before its own call: the restricted scan can only click the door the full one
+        // would click first.
         public bool TryOpenDoors(bool includeOpen = false, bool blocked = false)
         {
             if (World.Player.IsDead || !ProfileManager.CurrentProfile.AutoOpenDoors) return false;
             if (IsHidden && !ProfileManager.CurrentProfile.AutoOpenDoorsIfHidden) return false;
 
+            return ScanDoors(includeOpen, blocked);
+        }
+
+        // The Open Door macro: the player asked, so neither the auto-open setting nor hiding
+        // holds it back (the macro used to send the 0x12/0x58 packet the shard punishes). The
+        // whole forward half-plane, as for a denied step, and never shuts a door.
+        internal bool OpenDoorOnRequest() => !IsDead && ScanDoors(includeOpen: false, blocked: true);
+
+        private bool ScanDoors(bool includeOpen, bool blocked)
+        {
             uint now = Time.Ticks;
-            // Global gate, checked ONCE before the loop. Must not be per-item or the
-            // first successful click would arm the gate and cause subsequent items in
-            // the same call to early-out non-deterministically (dict iteration order).
-            if (_lastDoorClickTicks != 0 && now - _lastDoorClickTicks < DOOR_GLOBAL_COOLDOWN_MS)
+            // Global gate, checked ONCE before the scan. Must not be per-door or the first
+            // successful click would arm the gate and cause the following candidates of the
+            // same call to early-out.
+            if (_doors.IsGloballyLimited(now))
                 return true;
 
-            int px = X, py = Y, pz = Z;
-            int dirIdx = (int)(Direction & Direction.Mask);
-            int fdx = _doorScanOffsetX[dirIdx];
-            int fdy = _doorScanOffsetY[dirIdx];
+            Span<(int Dx, int Dy)> offsets = stackalloc (int, int)[DoorScan.MAX_OFFSETS];
+            int count = DoorScan.ForwardOffsets((int)(Direction & Direction.Mask), !blocked && IsMounted, offsets);
 
             bool sawCandidate = false;
-            foreach (Item s in World.Items.Values)
+
+            for (int i = 0; i < count; i++)
             {
-                if (!s.ItemData.IsDoor) continue;
-                bool open = DoorData.IsOpenDoor(s.Graphic);
-                if (open && (!includeOpen || !IsMyOpenDoor(s))) continue;
-                if (s.Z + 15 < pz || s.Z - 15 > pz) continue;
-                int dx = s.X - px;
-                int dy = s.Y - py;
-                if (dx < -1 || dx > 1 || dy < -1 || dy > 1) continue;
-                if (dx == 0 && dy == 0) continue; // skip player's own tile
-                // Forward half-plane: door must be in front of (or fore-side of) the
-                // player relative to facing. dot product > 0 ⇒ 3 of 8 surrounding tiles
-                // qualify for cardinal/diagonal facing alike.
-                if (dx * fdx + dy * fdy <= 0) continue;
-                if (!blocked && IsMounted && (dx != fdx || dy != fdy)) continue;
-                sawCandidate = true;
-                if (_recentDoorClickTicks.TryGetValue(s.Serial, out uint last) &&
-                    now - last < DOOR_REOPEN_COOLDOWN_MS)
-                    continue;
-                ClickDoor(s.Serial, now, open);
-                return true;
+                foreach (Item door in new DoorsOnTile(World.Map, X + offsets[i].Dx, Y + offsets[i].Dy, Z))
+                {
+                    bool open = DoorData.IsOpenDoor(door.Graphic);
+                    if (open && (!includeOpen || !IsMyOpenDoor(door))) continue;
+                    sawCandidate = true;
+                    if (_doors.IsHeld(door.Serial, now)) continue;
+                    ClickDoor(door.Serial, now, open);
+                    return true;
+                }
             }
+
             return sawCandidate;
         }
 
         private void ClickDoor(uint serial, uint now, bool closing)
         {
             GameActions.DoubleClick(World, serial);
-            _recentDoorClickTicks[serial] = now;
-            _lastDoorClickTicks = now;
-            if (closing)
-                _doorsOpenedByMe.Remove(serial);
-            else
-                _pendingDoorOpens[serial] = now;
-            TrimDoorClickCache(now);
+            _doors.Clicked(serial, now, closing);
         }
 
-        // True when this open door is one the client opened itself, so closing it is
-        // safe: whoever could open it can open it again.
-        internal bool IsMyOpenDoor(Item door)
-        {
-            return DoorData.IsOpenDoor(door.Graphic)
-                && _doorsOpenedByMe.TryGetValue(door.Serial, out uint opened)
-                && Time.Ticks - opened < DOOR_OWNED_MS;
-        }
+        // True when this open door is one the client opened itself, so closing it is safe.
+        // The door must already be known to be open; only open doors are ever owned.
+        internal bool IsMyOpenDoor(Item door) => _doors.IsMine(door.Serial, Time.Ticks);
 
-        // Called for every server update to a door already in the world. Opening or
-        // closing changes the graphic (and position), so this sees each state change.
-        internal void OnDoorUpdated(Item door)
-        {
-            uint serial = door.Serial;
-
-            if (!DoorData.IsOpenDoor(door.Graphic))
-            {
-                _doorsOpenedByMe.Remove(serial);
-                return;
-            }
-
-            if (_pendingDoorOpens.Remove(serial, out uint clicked)
-                && Time.Ticks - clicked <= DOOR_OPEN_CONFIRM_MS)
-            {
-                _doorsOpenedByMe[serial] = Time.Ticks;
-            }
-        }
-
-        private void TrimDoorClickCache(uint now)
-        {
-            TrimStale(_pendingDoorOpens, now, DOOR_OPEN_CONFIRM_MS);
-            TrimStale(_doorsOpenedByMe, now, DOOR_OWNED_MS);
-            TrimStale(_recentDoorClickTicks, now, DOOR_REOPEN_COOLDOWN_MS);
-        }
-
-        private static void TrimStale(Dictionary<uint, uint> ticks, uint now, uint maxAge)
-        {
-            if (ticks.Count < DOOR_CLICK_CACHE_TRIM_THRESHOLD) return;
-            List<uint> stale = null;
-            foreach (var kv in ticks)
-            {
-                if (now - kv.Value >= maxAge)
-                    (stale ??= new List<uint>()).Add(kv.Key);
-            }
-            if (stale == null) return;
-            foreach (uint serial in stale) ticks.Remove(serial);
-        }
+        // Called for every server update to a door already in the world.
+        internal void OnDoorUpdated(Item door) => _doors.Updated(door.Serial, DoorData.IsOpenDoor(door.Graphic), Time.Ticks);
 
         // Block walking into a door when auto open is off to avoid spamming the server with
         // walk requests that get denied and cause the client to bounce back. Open doors are
@@ -661,10 +586,10 @@ namespace ClassicUO.Game.GameObjects
             {
                 if (FindDoorOnTile(x, y, z, out Item door))
                 {
-                    if (ProfileManager.GlobalSettings.AutoCloseDoors && IsMyOpenDoor(door))
+                    if (ProfileManager.GlobalSettings.AutoCloseDoors && DoorData.IsOpenDoor(door.Graphic) && IsMyOpenDoor(door))
                     {
                         uint now = Time.Ticks;
-                        if (_lastDoorClickTicks != 0 && now - _lastDoorClickTicks < DOOR_GLOBAL_COOLDOWN_MS)
+                        if (_doors.IsGloballyLimited(now))
                             return true;
                         ClickDoor(door.Serial, now, closing: true);
                         return false;
@@ -679,28 +604,21 @@ namespace ClassicUO.Game.GameObjects
             return TileHasDoor(x, y, z);
         }
 
-        // Walk the tile's linked list instead of scanning every item in the world.
         private bool FindDoorOnTile(int x, int y, sbyte z, out Item door)
         {
-            Profile profile = ProfileManager.CurrentProfile;
-            door = null;
+            bool smooth = ProfileManager.CurrentProfile.SmoothDoors;
 
-            GameObject obj = World.Map.GetTile(x, y, false);
-
-            while (obj?.TPrevious != null)
+            foreach (Item candidate in new DoorsOnTile(World.Map, x, y, z))
             {
-                obj = obj.TPrevious;
-            }
-
-            for (; obj != null; obj = obj.TNext)
-            {
-                if (obj is Item d && d.ItemData.IsDoor && d.Z - 15 <= z && d.Z + 15 >= z
-                    && (!profile.SmoothDoors || DoorData.IsOpenDoor(d.Graphic)))
+                if (!smooth || DoorData.IsOpenDoor(candidate.Graphic))
                 {
-                    door = d;
+                    door = candidate;
+
                     return true;
                 }
             }
+
+            door = null;
 
             return false;
         }
