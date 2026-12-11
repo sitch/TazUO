@@ -4161,7 +4161,7 @@ Mark a tile with a specific hue.
 ### ShowBlockGrid
 `(show, hue, size, radius, thickness, sizeY, layer, dash)`
 In Mani Ylem mod: draw fine lines on the boundaries of the server's resource banks
-(8x8 blocks of the map for ore and fish, 4x3 for wood), following the land's slope, within `radius` tiles of the player.
+(8x8 blocks of the map for ore and fish, 4x3 for wood), following the land's slope, within `radius` tiles of the player (at most 64).
 Over a cave, where the rock overhead is not drawn, the lines lie at the player's height.
 
 **Example:**
@@ -4180,7 +4180,7 @@ API.ShowBlockGrid(True, 88, 5, 24, 1, 0, 1, 1)   # a second grid, 5x5, dashed, o
 | `show` | `bool` | ❌ No | True to draw the grid, False to hide it (countdowns still draw) |
 | `hue` | `ushort` | ✅ Yes | Line hue |
 | `size` | `int` | ✅ Yes | Block width in tiles (and height, unless sizeY is given) |
-| `radius` | `int` | ✅ Yes | How far from the player to draw, in tiles |
+| `radius` | `int` | ✅ Yes | How far from the player to draw, in tiles; at most 64 |
 | `thickness` | `int` | ✅ Yes | Line width in pixels |
 | `sizeY` | `int` | ✅ Yes | Block height in tiles; 0 for the same as size |
 | `layer` | `int` | ✅ Yes | 0 the bank grid (the countdowns' blocks), 1 a second grid drawn with it |
@@ -4194,7 +4194,7 @@ API.ShowBlockGrid(True, 88, 5, 24, 1, 0, 1, 1)   # a second grid, 5x5, dashed, o
 `(bx, by, seconds, hue, map)`
 In Mani Ylem mod: show a countdown at the centre of block (bx, by) (tiles bx*size.. by*sizeY.., as ShowBlockGrid last set them)
 until its bank is back. The client counts down on its own; set it once. Seconds of 0
-or less removes it.
+or less removes it; a longer wait than 24 days counts as 24.
 
 **Example:**
 
