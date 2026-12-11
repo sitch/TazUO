@@ -974,7 +974,10 @@ namespace ClassicUO.Game.Managers
             Hued = hued;
             Hues = hues;
             ExceptHues = exceptHues;
+            _name = new NamePattern(name);
         }
+
+        private readonly NamePattern _name;
 
         public bool Matches(string name, ushort graphic, bool onGround, ushort hue = 0)
         {
@@ -984,23 +987,42 @@ namespace ClassicUO.Game.Managers
             if (Hues != null && !Hues.Contains(hue)) return false;
             if (ExceptHues != null && ExceptHues.Contains(hue)) return false;
             if (Graphics != null && Graphics.Count > 0 && !Graphics.Contains(graphic)) return false;
-            return NameMatches(Name, name);
+            return _name.Matches(name);
+        }
+    }
+
+    /// <summary>
+    /// A rule's name test, read once when the rule is built. Empty matches anything,
+    /// "^text" the start of any line (a locked-down item's real name sits on the line
+    /// after the label the merger promoted), anything else a substring. Case-insensitive.
+    /// Matching allocates nothing, since every ground item and grid cell meets it each frame.
+    /// </summary>
+    internal readonly struct NamePattern
+    {
+        private readonly string _text;
+        private readonly bool _atLineStart;
+
+        public NamePattern(string rule)
+        {
+            _atLineStart = !string.IsNullOrEmpty(rule) && rule[0] == '^';
+            _text = string.IsNullOrEmpty(rule) ? null : _atLineStart ? rule.Substring(1) : rule;
         }
 
-        /// <summary>
-        /// A rule's name against an item's: empty matches anything, "^text" the start of
-        /// any line (a locked-down item's real name sits on the line after the label the
-        /// merger promoted), anything else a substring. Case-insensitive.
-        /// </summary>
-        internal static bool NameMatches(string rule, string name)
+        public bool Matches(string name)
         {
-            if (string.IsNullOrEmpty(rule)) return true;
+            if (_text == null) return true;
             if (string.IsNullOrEmpty(name)) return false;
-            if (rule[0] != '^') return name.IndexOf(rule, StringComparison.OrdinalIgnoreCase) >= 0;
+            if (!_atLineStart) return name.IndexOf(_text, StringComparison.OrdinalIgnoreCase) >= 0;
 
-            string want = rule.Substring(1);
-            foreach (string line in name.Split('\n'))
-                if (line.TrimStart().StartsWith(want, StringComparison.OrdinalIgnoreCase)) return true;
+            for (int start = 0; start <= name.Length;)
+            {
+                int end = name.IndexOf('\n', start);
+                if (end < 0) end = name.Length;
+                while (start < end && char.IsWhiteSpace(name[start])) start++;
+                if (name.AsSpan(start, end - start).StartsWith(_text, StringComparison.OrdinalIgnoreCase))
+                    return true;
+                start = end + 1;
+            }
             return false;
         }
     }
@@ -1030,7 +1052,10 @@ namespace ClassicUO.Game.Managers
             ExceptHues = exceptHues;
             Grade = grade;
             Label = label;
+            _name = new NamePattern(name);
         }
+
+        private readonly NamePattern _name;
 
         public bool Matches(string name, ushort body, ushort hue)
         {
@@ -1039,7 +1064,7 @@ namespace ClassicUO.Game.Managers
             if (Hued.HasValue && Hued.Value != (hue != 0)) return false;
             if (Hues != null && !Hues.Contains(hue)) return false;
             if (ExceptHues != null && ExceptHues.Contains(hue)) return false;
-            return RareRule.NameMatches(Name, name);
+            return _name.Matches(name);
         }
     }
 
