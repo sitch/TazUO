@@ -84,12 +84,14 @@ public class WorldMapGump : ResizableGump
     private bool _mapMarkersLoaded;
     private List<string> _hiddenZoneFiles;
     private ZoneSets _zoneSets = new ZoneSets();
-    private string _zoneFilesSig = "";
-    private long _nextZoneFilesCheck;
-    private const long ZONE_FILES_CHECK_MS = 1000;
-    private string _markerFilesSig = "";
-    private long _nextMarkerFilesCheck;
-    private const long MARKER_FILES_CHECK_MS = 2000;
+    private readonly FileStamps _zoneStamps = new();
+    private readonly List<(string Path, long Stamp)> _changedFiles = new();
+    private PollTimer _zonePoll;
+    private const uint ZONE_FILES_CHECK_MS = 1000;
+    private readonly FileStamps _markerStamps = new();
+    private readonly FileStamps _markerIconStamps = new();
+    private PollTimer _markerPoll;
+    private const uint MARKER_FILES_CHECK_MS = 2000;
     private const float ZONE_FILL_ALPHA = 0.35f;
 
     private static Mobile following;
@@ -2151,7 +2153,8 @@ public class WorldMapGump : ResizableGump
     {
         public Dictionary<string, ZoneSet> ZoneSetDict { get; } = new Dictionary<string, ZoneSet>();
 
-        public void AddZoneSetByFileName(World world, string filename, bool hidden, bool quiet = false)
+        /// <returns>False when the file could not be read or parsed; the set it replaces is then kept.</returns>
+        public bool AddZoneSetByFileName(World world, string filename, bool hidden, bool quiet = false)
         {
             try
             {
@@ -2161,6 +2164,7 @@ public class WorldMapGump : ResizableGump
                 ZoneSetDict[filename] = new ZoneSet(zf, filename, hidden);
                 if (!quiet)
                     GameActions.Print(world, string.Format(TazLang.Get("map_zone_file_loaded"), ZoneSetDict[filename].NiceFileName), 0x3A /* yellow green */);
+                return true;
             }
             catch (Exception ee)
             {
@@ -2169,6 +2173,7 @@ public class WorldMapGump : ResizableGump
                 {
                     GameActions.Print(world, ee.ToString());
                 }
+                return false;
             }
         }
 
@@ -2216,23 +2221,30 @@ public class WorldMapGump : ResizableGump
         _zoneSets.Clear();
 
         List<string> zonefiles = ZoneFilesOnDisk();
-        _zoneFilesSig = ZoneFilesSignature(zonefiles);
-        _zoneFileStamps.Clear();
+        _zoneStamps.Reset(zonefiles);
 
         foreach (string filename in zonefiles)
-        {
-            try { _zoneFileStamps[filename] = File.GetLastWriteTimeUtc(filename).Ticks; }
-            catch { }
-
-            bool shouldHide = !string.IsNullOrEmpty
-            (
-                _hiddenZoneFiles.FirstOrDefault(x => x.Contains(filename))
-            );
-
-            _zoneSets.AddZoneSetByFileName(World, filename, shouldHide, quiet);
-        }
+            LoadZoneFile(filename, _zoneStamps.Read(filename), quiet);
     }
 
+    /// <summary>
+    /// Reads one zones file into its set. <paramref name="stamp"/> is the file's write time as
+    /// read before the parse: a write during it leaves the file changed for the next poll, and
+    /// a file caught mid-write is tried again rather than waiting for its next write.
+    /// </summary>
+    private void LoadZoneFile(string filename, long stamp, bool quiet)
+    {
+        bool hidden = _zoneSets.ZoneSetDict.TryGetValue(filename, out ZoneSet set)
+            ? set.Hidden
+            : !string.IsNullOrEmpty(_hiddenZoneFiles.FirstOrDefault(x => x.Contains(filename)));
+
+        if (_zoneSets.AddZoneSetByFileName(World, filename, hidden, quiet))
+            _zoneStamps.Accept(filename, stamp);
+        else
+            _zoneStamps.Reject(filename, stamp);
+    }
+
+    /// <summary>Every zones file in the map directories, in path order so the stacking is the same on every load.</summary>
     private static List<string> ZoneFilesOnDisk()
     {
         List<string> zonefiles = new();
@@ -2242,15 +2254,9 @@ public class WorldMapGump : ResizableGump
                 zonefiles.AddRange(Directory.GetFiles(s, "*.zones.json"));
         }
 
+        zonefiles.Sort(StringComparer.Ordinal);
         return zonefiles;
     }
-
-    private static string ZoneFilesSignature(List<string> files) =>
-        string.Join("|", files.OrderBy(f => f, StringComparer.Ordinal).Select(f =>
-        {
-            try { return f + "@" + File.GetLastWriteTimeUtc(f).Ticks; }
-            catch { return f; }
-        }));
 
     /// <summary>
     /// A script rewrites its zones file as it learns (master_miner's vein map), so the
@@ -2259,18 +2265,10 @@ public class WorldMapGump : ResizableGump
     /// </summary>
     private void ReloadZonesIfChanged()
     {
-        if (Time.Ticks < _nextZoneFilesCheck)
+        if (!_zonePoll.Due(Time.Ticks, ZONE_FILES_CHECK_MS))
             return;
 
-        _nextZoneFilesCheck = Time.Ticks + ZONE_FILES_CHECK_MS;
-
-        List<string> files = ZoneFilesOnDisk();
-        string sig = ZoneFilesSignature(files);
-        if (sig == _zoneFilesSig)
-            return;
-
-        bool sameFiles = files.Count == _zoneSets.ZoneSetDict.Count && files.All(_zoneSets.ZoneSetDict.ContainsKey);
-        if (!sameFiles)
+        if (_zoneStamps.Scan(ZoneFilesOnDisk(), _changedFiles))
         {
             LoadZones(true);
             BuildContextMenu();
@@ -2280,21 +2278,9 @@ public class WorldMapGump : ResizableGump
         // The same files: re-read only those written since, in place, so a small file a
         // script rewrites every few seconds (master_tamer_v3's pets) does not re-parse the
         // big ones (its 600 KB ground, the vein and wood maps) every time.
-        foreach (string f in files)
-        {
-            long stamp;
-            try { stamp = File.GetLastWriteTimeUtc(f).Ticks; }
-            catch { continue; }
-            if (_zoneFileStamps.TryGetValue(f, out long was) && was == stamp)
-                continue;
-            _zoneFileStamps[f] = stamp;
-            bool hidden = _zoneSets.ZoneSetDict.TryGetValue(f, out ZoneSet set) && set.Hidden;
-            _zoneSets.AddZoneSetByFileName(World, f, hidden, true);
-        }
-        _zoneFilesSig = sig;
+        foreach ((string path, long stamp) in _changedFiles)
+            LoadZoneFile(path, stamp, true);
     }
-
-    private readonly Dictionary<string, long> _zoneFileStamps = new();
 
     private bool ShouldDrawGrid() => (_showGridIfZoomed && Zoom >= 4);
 
@@ -2339,21 +2325,75 @@ public class WorldMapGump : ResizableGump
         );
     }
 
-    private static List<string> MarkerFilesOnDisk()
+    private static readonly string[] _markerFilePatterns = ["*.map", "*.csv", "*.xml"];
+    private static readonly string[] _markerIconPatterns = ["*.cur", "*.ico", "*.png", "*.jpg"];
+
+    /// <summary>
+    /// Every marker file there is: the user's, then each directory's <c>.map</c>, <c>.csv</c> and
+    /// <c>.xml</c>, each group in path order.
+    /// </summary>
+    /// <param name="createDirs">Make the marker directories that are missing.</param>
+    private static List<string> MarkerFilesOnDisk(bool createDirs = false)
     {
-        var opts = new EnumerationOptions { MatchCasing = MatchCasing.CaseInsensitive };
-        List<string> files = [UserMarkersFilePath];
+        var dirEnumOptions = new EnumerationOptions { MatchCasing = MatchCasing.CaseInsensitive };
+        List<string> files = File.Exists(UserMarkersFilePath) ? [UserMarkersFilePath] : [];
+
         foreach (string s in _mapFilesPath)
         {
-            if (!Directory.Exists(s))
+            if (!DirectoryExists(s, createDirs))
                 continue;
 
-            files.AddRange(Directory.GetFiles(s, "*.map", opts));
-            files.AddRange(Directory.GetFiles(s, "*.csv", opts));
-            files.AddRange(Directory.GetFiles(s, "*.xml", opts));
+            foreach (string pattern in _markerFilePatterns)
+            {
+                string[] found = Directory.GetFiles(s, pattern, dirEnumOptions);
+                Array.Sort(found, StringComparer.Ordinal);
+                files.AddRange(found);
+            }
         }
 
         return files;
+    }
+
+    /// <summary>Every marker icon file there is, each directory's in turn.</summary>
+    /// <param name="createDirs">Make the icon directories that are missing.</param>
+    private static List<string> MarkerIconsOnDisk(bool createDirs = false)
+    {
+        var dirEnumOptions = new EnumerationOptions { MatchCasing = MatchCasing.CaseInsensitive };
+        List<string> icons = [];
+
+        foreach (string s in _mapIconsPath)
+        {
+            if (!DirectoryExists(s, createDirs))
+                continue;
+
+            foreach (string pattern in _markerIconPatterns)
+            {
+                string[] found = Directory.GetFiles(s, pattern, dirEnumOptions);
+                Array.Sort(found, StringComparer.Ordinal);
+                icons.AddRange(found);
+            }
+        }
+
+        return icons;
+    }
+
+    private static bool DirectoryExists(string path, bool create)
+    {
+        if (Directory.Exists(path))
+            return true;
+
+        if (!create)
+            return false;
+
+        try
+        {
+            Directory.CreateDirectory(path);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     /// <summary>
@@ -2363,21 +2403,88 @@ public class WorldMapGump : ResizableGump
     /// waiting for "Reload markers" or a restart (live 2026-12-04: a death written
     /// by Schiele's client never showed on the map open in the player's).
     /// </summary>
+    /// <remarks>
+    /// Only the files that changed are read again, in place; the icons, which every marker
+    /// holds a texture of, are rebuilt (with every file) only when an icon file changed.
+    /// </remarks>
     private void ReloadMarkersIfChanged()
     {
-        if (!_mapMarkersLoaded || Time.Ticks < _nextMarkerFilesCheck)
+        if (!_mapMarkersLoaded || !_markerPoll.Due(Time.Ticks, MARKER_FILES_CHECK_MS))
             return;
 
-        _nextMarkerFilesCheck = Time.Ticks + MARKER_FILES_CHECK_MS;
+        // The user's file is where the map's own markers are saved: a full load makes it again.
+        if (!File.Exists(UserMarkersFilePath))
+        {
+            LoadMarkers(true);
+            return;
+        }
 
-        string sig;
-        try { sig = ZoneFilesSignature(MarkerFilesOnDisk()); }
-        catch { return; }
+        List<string> icons;
+        List<string> files;
 
-        if (sig == _markerFilesSig)
+        try
+        {
+            icons = MarkerIconsOnDisk();
+            files = MarkerFilesOnDisk();
+        }
+        catch
+        {
+            return;
+        }
+
+        bool iconsChanged = _markerIconStamps.Scan(icons, _changedFiles) || _changedFiles.Count > 0;
+
+        if (iconsChanged)
+        {
+            LoadMarkers(true);
+            return;
+        }
+
+        bool listingChanged = _markerStamps.Scan(files, _changedFiles);
+
+        if (!listingChanged && _changedFiles.Count == 0)
             return;
 
-        LoadMarkers(true);
+        var byPath = new Dictionary<string, WMapMarkerFile>(_markerFiles.Count);
+
+        foreach (WMapMarkerFile known in _markerFiles)
+            byPath[known.FullPath] = known;
+
+        foreach ((string path, long stamp) in _changedFiles)
+        {
+            if (!byPath.TryGetValue(path, out WMapMarkerFile file))
+            {
+                byPath[path] = LoadMarkerFile(path, true);
+                _markerStamps.Accept(path, stamp);
+                continue;
+            }
+
+            // A file caught mid-write keeps the markers it had, and is read again next poll.
+            try
+            {
+                ReloadMarkerFile(file);
+                _markerStamps.Accept(path, stamp);
+            }
+            catch (Exception e)
+            {
+                if (_markerStamps.Reject(path, stamp))
+                    Log.Error($"Failed to reload marker file {path}: {e}");
+            }
+        }
+
+        if (!listingChanged)
+            return;
+
+        // A file appeared or went: the list follows the disk, and the menu that names them.
+        _markerFiles.Clear();
+
+        foreach (string path in files)
+        {
+            if (byPath.TryGetValue(path, out WMapMarkerFile file))
+                _markerFiles.Add(file);
+        }
+
+        BuildContextMenu();
     }
 
     private void LoadMarkers() => LoadMarkers(false);
@@ -2388,9 +2495,6 @@ public class WorldMapGump : ResizableGump
             return;
 
         _mapMarkersLoaded = false;
-
-        // Also implicitly ignored hidden/system files
-        var dirEnumOptions = new EnumerationOptions { MatchCasing = MatchCasing.CaseInsensitive };
 
         if (!quiet)
             GameActions.Print(World, TazLang.Get("loading_world_map_markers"), 0x2A);
@@ -2405,61 +2509,29 @@ public class WorldMapGump : ResizableGump
         _markerIcons.Clear();
         _markerIconPaths.Clear();
 
-        List<string> mapIconPaths = [];
-        List<string> mapIconPathsPngJpg = [];
-        foreach (string s in _mapIconsPath)
-        {
-            bool add = Directory.Exists(s);
-            if (!add)
-                try
-                {
-                    Directory.CreateDirectory(s);
-                    add = true;
-                }
-                catch { }
+        // Stamped before anything is read, so a file written during the load is read again.
+        List<string> mapIcons = MarkerIconsOnDisk(true);
+        _markerIconStamps.Snapshot(mapIcons);
 
-            if (!add) continue;
-
-            mapIconPaths.AddRange(Directory.GetFiles(s, "*.cur", dirEnumOptions));
-            mapIconPaths.AddRange(Directory.GetFiles(s, "*.ico", dirEnumOptions));
-            mapIconPathsPngJpg.AddRange(Directory.GetFiles(s, "*.png", dirEnumOptions));
-            mapIconPathsPngJpg.AddRange(Directory.GetFiles(s, "*.jpg", dirEnumOptions));
-        }
-
-        foreach (string icon in mapIconPaths)
+        // Cursors and .ico first, then the images: where two share a name, the later wins.
+        foreach (string icon in mapIcons.Where(IsCursorIcon))
             TryRegisterMarkerIconFile(icon, CurLoader.CreateTextureFromICO_Cur);
 
         Func<Stream, Texture2D> fromImageStream = stream => Texture2D.FromStream(Client.Game.GraphicsDevice, stream);
 
-        foreach (string icon in mapIconPathsPngJpg)
+        foreach (string icon in mapIcons.Where(i => !IsCursorIcon(i)))
             TryRegisterMarkerIconFile(icon, fromImageStream);
 
-        List<string> mapFiles = [UserMarkersFilePath];
-
-        foreach (string s in _mapFilesPath)
-        {
-            bool add = Directory.Exists(s);
-            if (!add)
-                try
-                {
-                    Directory.CreateDirectory(s);
-                    add = true;
-                }
-                catch { }
-
-            if (!add)
-                continue;
-
-            mapFiles.AddRange(Directory.GetFiles(s, "*.map", dirEnumOptions));
-            mapFiles.AddRange(Directory.GetFiles(s, "*.csv", dirEnumOptions));
-            mapFiles.AddRange(Directory.GetFiles(s, "*.xml", dirEnumOptions));
-        }
-
+        List<string> mapFiles = MarkerFilesOnDisk(true);
+        _markerStamps.Reset(mapFiles);
         _markerFiles.Clear();
 
         foreach (string mapFile in mapFiles)
-            if (!string.IsNullOrWhiteSpace(mapFile) && File.Exists(mapFile))
-                _markerFiles.Add(LoadMarkerFile(mapFile));
+        {
+            long stamp = _markerStamps.Read(mapFile);
+            _markerFiles.Add(LoadMarkerFile(mapFile, quiet));
+            _markerStamps.Accept(mapFile, stamp);
+        }
 
         BuildContextMenu();
 
@@ -2470,11 +2542,16 @@ public class WorldMapGump : ResizableGump
 
         _mapMarkersLoaded = true;
 
-        try { _markerFilesSig = ZoneFilesSignature(MarkerFilesOnDisk()); }
-        catch { _markerFilesSig = ""; }
-
         if (!quiet)
             GameActions.Print(World, string.Format(TazLang.Get("world_map_markers_loaded0"), count), 0x2A);
+    }
+
+    private static bool IsCursorIcon(string iconPath)
+    {
+        string extension = Path.GetExtension(iconPath);
+
+        return extension.Equals(".cur", StringComparison.OrdinalIgnoreCase)
+            || extension.Equals(".ico", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -2488,7 +2565,7 @@ public class WorldMapGump : ResizableGump
     /// </remarks>
     /// <param name="mapFilePath">Full path of the marker file to read.</param>
     /// <returns>The marker file, holding whatever markers could be read.</returns>
-    private WMapMarkerFile LoadMarkerFile(string mapFilePath)
+    private WMapMarkerFile LoadMarkerFile(string mapFilePath, bool quiet = false)
     {
         var markerFile = new WMapMarkerFile
         {
@@ -2520,6 +2597,9 @@ public class WorldMapGump : ResizableGump
 
             return markerFile;
         }
+
+        if (quiet)
+            return markerFile;
 
         if (markerFile.Markers.Count > 0)
             GameActions.Print(World, $"..{Path.GetFileName(mapFilePath)} ({markerFile.Markers.Count})", 0x2B);
