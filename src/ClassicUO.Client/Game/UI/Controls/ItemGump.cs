@@ -226,7 +226,8 @@ namespace ClassicUO.Game.UI.Controls
                         scale,
                         SpriteEffects.None,
                         0f,
-                        outlineEnd
+                        outlineEnd,
+                        outlinePad: 1f
                     );
                 }
             }
