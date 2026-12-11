@@ -134,11 +134,6 @@ namespace ClassicUO.Game.Managers
         public static bool IsNotLockpickable(string oplText) =>
             MatchesAny(oplText, NotLockpickableNameKeywords);
 
-        // Union of both lists — kept for callers that only care "is this not a
-        // treasure chest", e.g. the chestmaster script alignment.
-        public static bool IsKnownNonChestName(string oplText) =>
-            IsNeverContainer(oplText) || IsNotLockpickable(oplText);
-
         // Matches the tooltip "(N items, M stones)" line UO renders under a container
         // whose contents are knowable to the client (i.e., it has been opened). Ported
         // verbatim from blaster_chestmaster.py:_CONTENTS_LINE_RE. If present in the
@@ -147,51 +142,27 @@ namespace ClassicUO.Game.Managers
             @"\(\s*(\d+)\s*items?\s*,\s*(\d+)\s*stones?\s*\)",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
-        public static bool HasItemCount(string oplText)
+        /// <summary>
+        /// The "(N items, M stones)" line, which blaster_chestmaster.py reads as
+        /// tooltip_item_count(): a container whose contents are knowable to the client
+        /// (opened, or locked down). Skips count==0 containers (bank deco, chest of
+        /// drawers, already looted) while still glowing those that show what they hold.
+        /// Weight drives the capacity outline's colour; observed range on this shard is 0
+        /// to ~16000, so callers must not assume a classic 400-stone cap.
+        /// </summary>
+        /// <param name="oplText">Name and data of the container's OPL text.</param>
+        /// <param name="count">Items, or -1 when there is no such line.</param>
+        /// <param name="weight">Stones, or -1 when there is no such line.</param>
+        /// <returns>True when the line is there.</returns>
+        public static bool TryTooltipContents(string oplText, out int count, out int weight)
         {
+            count = weight = -1;
             if (string.IsNullOrEmpty(oplText)) return false;
-            return _contentsLineRe.IsMatch(oplText);
-        }
-
-        // Returns the int count from "(N items, M stones)" if present, else null.
-        // Mirrors blaster_chestmaster.py's tooltip_item_count() — used to skip
-        // count==0 containers (bank deco, chest of drawers, already-looted) while
-        // still glowing containers whose tooltip just shows the count of items
-        // they currently hold (e.g. "(1 items, 2 stones)" — opened but full).
-        public static int? TooltipItemCount(string oplText)
-        {
-            if (string.IsNullOrEmpty(oplText)) return null;
             Match m = _contentsLineRe.Match(oplText);
-            if (!m.Success) return null;
-            if (int.TryParse(m.Groups[1].Value, out int count)) return count;
-            return null;
-        }
-
-        // Weight in stones from the same "(N items, M stones)" line. Drives the universal
-        // container outline's opacity. Observed range on this shard is 0 to ~16000, so
-        // callers must not assume a classic 400-stone cap.
-        public static int? TooltipWeight(string oplText)
-        {
-            if (string.IsNullOrEmpty(oplText)) return null;
-            Match m = _contentsLineRe.Match(oplText);
-            if (!m.Success) return null;
-            if (int.TryParse(m.Groups[2].Value, out int w)) return w;
-            return null;
-        }
-
-        // The shard sends cliloc 501643 "locked down" / 501644 "locked down & secure" on
-        // the single-click label channel for anything secured in a house. With the label
-        // merger on it lands in OPL — often as the item's Name, since it arrives before
-        // any MegaCliloc and doesn't look like property text.
-        //
-        // This is the discriminator between player storage and a lootable container: a
-        // locked-down chest is house furniture and must never be marked as a lockpicking
-        // target, however full it is.
-        public static bool IsLockedDown(string oplText)
-        {
-            if (string.IsNullOrEmpty(oplText)) return false;
-            return oplText.IndexOf("locked down", StringComparison.OrdinalIgnoreCase) >= 0
-                || oplText.IndexOf("secure", StringComparison.OrdinalIgnoreCase) >= 0;
+            if (!m.Success) return false;
+            if (!int.TryParse(m.Groups[1].Value, out count)) count = -1;
+            if (!int.TryParse(m.Groups[2].Value, out weight)) weight = -1;
+            return true;
         }
 
         private static string PickedCsvPath =>
@@ -220,11 +191,7 @@ namespace ClassicUO.Game.Managers
         public static void RecordPuzzle(int x, int y, int map)
         {
             (int, int, int) key = (x, y, map);
-            lock (_puzzle)
-            {
-                if (_puzzle.Contains(key)) return;
-                _puzzle.Add(key);
-            }
+            if (!_puzzle.Add(key)) return;
             try
             {
                 string line = string.Format("{0},{1},{2},Puzzle Chest,dot,magenta,3\n",
@@ -279,12 +246,6 @@ namespace ClassicUO.Game.Managers
                 // Concurrent write by the LegionScript — try again on next tick.
                 return DateTime.MinValue;
             }
-        }
-
-        public static void Reload()
-        {
-            _lastPickedMtime = LoadCsv(PickedCsvPath, _picked);
-            _lastPuzzleMtime = LoadCsv(PuzzleCsvPath, _puzzle);
         }
 
         private static void MaybeReload()

@@ -20,105 +20,82 @@ namespace ClassicUO.Game.GameObjects
     public partial class Item
     {
         private static EquipConvData? _equipConvData;
-        // Electric teal — outline for lockpickable ground containers that haven't
-        // been picked yet (or have content visible — "(1 items, …)").
-        private static readonly Color _unpickedChestGlowColor = new Color(0x00, 0xFF, 0xC4);
-        // Faded teal — outline for chests we've previously picked and looted (in
-        // chestmaster_chests.csv AND tooltip shows "(0 items, 0 stones)"). Darker
-        // and slightly desaturated relative to the bright unpicked color, so the
-        // family connection is obvious but it doesn't compete visually.
-        private static readonly Color _lootedChestGlowColor = new Color(0x2D, 0x75, 0x60);
-        // Electric magenta — outline for chests recorded in chestmaster_puzzle_chests.csv,
-        // which the script populates when it sees "lock cannot be picked by normal means".
-        // Distinct hue so puzzle locks stand out from regular pickable chests at a glance.
-        private static readonly Color _puzzleChestGlowColor = new Color(0xFF, 0x00, 0xCC);
-        // Per-Item cache of the last *definitive* chest-glow decision and whether we
-        // have one yet. Prevents per-frame flicker when the tooltip is transiently
-        // incomplete: the shard sends unsolicited MegaCliloc rebroadcasts ~every 1–2 s
-        // and single-click bursts rebuild LabelData, both of which can momentarily
-        // leave oplText without the "(N items, M stones)" line — which would otherwise
-        // re-classify the chest as "count unknown → unpicked → bright teal" for a
-        // frame, then back to the resolved color. See project_shard_quirks memory.
-        private Color? _chestGlowCache;
+
+        // The chest glow below keeps, per Item, the last glow the tooltip decided on and
+        // whether there is one yet. The shard sends unsolicited MegaCliloc rebroadcasts
+        // every 1-2 s and single-click bursts rebuild LabelData, so the tooltip can
+        // momentarily lack its "(N items, M stones)" line; reading that as "count
+        // unknown, unpicked" would flash bright teal for a frame, then back.
+        private ChestGlow _chestGlow;
         private bool _chestGlowResolved;
+        private ChestFacts _chestFacts;
+        private bool _hasChestFacts;
+        private (uint Revision, int Palette, ushort Graphic, int State) _chestDecisionKey;
+        private ChestDecision _chestDecision;
+        private bool _hasChestDecision;
+        private uint _chestAskedAt;
         // True while OutlineColor holds a value this Draw() assigned, so we only ever
         // clear our own outline and never one set by another feature.
         private bool _outlineOwned;
 
+        // A glow that is decided is asked for again this seldom: its count line only
+        // comes by single-click, so a chest filled or emptied after the decision needs
+        // an occasional ask. Undecided ones are asked every 500 ms (the single-click
+        // throttle) until the tooltip answers.
+        private const uint CHEST_REFRESH_MS = 10_000;
+
         /// <summary>
-        /// The universal container outline: every container that can report its contents
-        /// gets a faint neutral edge whose OPACITY tracks how full it is. Alpha rather
-        /// than hue because the world surface has only one channel — a sprite outline can
-        /// express colour and opacity and nothing else, so geometry-based encodings that
-        /// work in a grid slot are unavailable here.
-        ///
-        /// Scaled by sqrt so the low end stays legible: weights observed on this shard run
-        /// from 0 to ~16000 stones, and a linear ramp would leave anything under a few
-        /// hundred invisible. Capacity is never sent (the shard uses cliloc 1050044, which
-        /// carries no maximum), so REF_STONES is a reference point rather than a real cap
-        /// and heavier containers simply saturate.
+        /// The outline a ground container wears. Asks the shard for the label while the
+        /// glow is undecided, then rarely; reads the tooltip once per OPL revision and
+        /// otherwise only checks the three things that change without one (the puzzle
+        /// and picked files, the locked-down answer).
         /// </summary>
-        /// <summary>
-        /// The universal container outline, encoding BOTH quantities the shard reports.
-        ///
-        ///   item count  -> the fill LEVEL: how far up the sprite the "filled" colour
-        ///                  reaches, rendered as the outline's vertical gradient
-        ///   weight      -> the COLOUR of that filled portion, on a LOG scale
-        ///
-        /// Two channels because the world surface has no others: a sprite outline can
-        /// express colour and opacity and nothing else, so pips or bars are unavailable
-        /// here. The gradient's two stops are the only way to carry a second value.
-        ///
-        /// Weight is logarithmic because home containers are effectively unbounded — the
-        /// heaviest observed here is ~16000 stones against a 100000 cap — and a linear
-        /// ramp would crush everything below a few thousand into one indistinguishable
-        /// shade. Log keeps 200 and 20000 clearly apart.
-        ///
-        /// Returns (top, bottom). Bottom is the filled colour; top blends toward the
-        /// empty tint as the level drops, so a nearly-empty container shows colour only
-        /// along its base — reading like a level in a vessel.
-        /// </summary>
-        private static (Color? Top, Color? Bottom) ContainerCapacityOutline(string oplText)
+        private ChestGlow ChestGlowNow()
         {
-            const float MAX_STONES = 100000f;   // effective ceiling for home storage
-            const int   FULL_ITEMS = 125;       // classic container item limit
-
-            int count = PickedChestRegistry.TooltipItemCount(oplText) ?? 0;
-            int weight = PickedChestRegistry.TooltipWeight(oplText) ?? 0;
-
-            Color empty = AppraisalPalette.ContainerOutline;
-
-            if (count <= 0 && weight <= 0)
+            bool ask = !_chestGlowResolved || Time.Ticks - _chestAskedAt >= CHEST_REFRESH_MS;
+            if (ask)
             {
-                // Empty containers draw NOTHING. A faint edge on every empty crate,
-                // barrel and drawer in a house is a lot of ink for "there is nothing
-                // here" — the outline exists to report contents, and an empty container
-                // has none to report. Its absence is the signal.
-                //
-                // Empty means BOTH numbers are zero. Either one non-zero is contents,
-                // and contents always earn a border.
-                return (null, null);
+                _chestAskedAt = Time.Ticks;
+                World.OPL.Contains(Serial);
             }
 
-            // Weight -> hue along the capacity ramp.
-            float w = (float)(Math.Log(1 + Math.Min(weight, MAX_STONES)) / Math.Log(1 + MAX_STONES));
-            Color heavy = AppraisalPalette.CapacityRamp(w);
+            // No tooltip at the moment: keep what was decided rather than drop the outline for a frame.
+            if (!World.OPL.TryGetRevision(Serial, out uint revision))
+                return _chestGlowResolved ? _chestGlow : ChestGlow.None;
 
-            // Count -> level. Fuller containers also render more opaque, so the two cues
-            // reinforce rather than compete.
-            float level = Math.Min(1f, count / (float)FULL_ITEMS);
-            var alpha = (byte)(255 * (0.32f + 0.42f * level));
+            if (!_hasChestFacts || _chestFacts.Revision != revision)
+            {
+                World.OPL.TryGetNameAndData(Serial, out string name, out string data);
+                _chestFacts = new ChestFacts(revision, name, data);
+                _hasChestFacts = true;
+            }
 
-            var bottom = new Color(heavy.R, heavy.G, heavy.B, alpha);
-            // Top stop interpolates from the empty tint up to the filled colour as the
-            // level rises; at level 1 both stops match and the outline is uniform.
-            var top = new Color(
-                (byte)(empty.R + (heavy.R - empty.R) * level),
-                (byte)(empty.G + (heavy.G - empty.G) * level),
-                (byte)(empty.B + (heavy.B - empty.B) * level),
-                alpha);
+            bool puzzle = PickedChestRegistry.IsPuzzle(X, Y, World.MapIndex);
+            bool lockedDown = LockedDownLabels.IsLockedDown(Serial, _chestFacts.SaysLockedDown);
+            bool picked = PickedChestRegistry.IsPicked(X, Y, World.MapIndex);
 
-            return (top, bottom);
+            var key = (revision, AppraisalPalette.Generation, Graphic, (puzzle ? 1 : 0) | (lockedDown ? 2 : 0) | (picked ? 4 : 0));
+            if (!_hasChestDecision || _chestDecisionKey != key)
+            {
+                _chestDecision = ChestGlowRules.Decide(
+                    _chestFacts,
+                    !PickedChestRegistry.NonChestGraphics.Contains(Graphic),
+                    puzzle,
+                    lockedDown,
+                    picked
+                );
+                _chestDecisionKey = key;
+                _hasChestDecision = true;
+            }
+
+            if (_chestDecision.Definitive)
+            {
+                _chestGlow = _chestDecision.Glow;
+                _chestGlowResolved = true;
+                return _chestGlow;
+            }
+
+            return _chestGlowResolved ? _chestGlow : _chestDecision.Glow;
         }
 
         public override bool Draw(UltimaBatcher2D batcher, int posX, int posY, float depth)
@@ -251,128 +228,19 @@ namespace ClassicUO.Game.GameObjects
 
             hueVec = ShaderHueTranslator.GetHueVector(hue, partial, alpha);
 
-            // Glow ground containers that are plausibly lockpickable. Four states:
-            //   * Magenta: position is in chestmaster_puzzle_chests.csv — picks won't
-            //     work, but it's still a real lockable container worth marking.
-            //     Overrides the bright/muted teal so puzzle locks stand out at a glance.
-            //   * Bright teal: pickable name, count is null (empty tooltip) or > 0
-            //     — unpicked, or currently has items.
-            //   * Muted teal: pickable name, count == 0, AND position is in the
-            //     picked CSV (chestmaster_chests.csv) — we've looted this one before;
-            //     keep it visible but de-emphasized.
-            //   * No glow: non-pickable name (ballot box, furniture, books, …),
-            //     or count == 0 without a CSV record (bank deco, furniture, …).
-            Color? glowColor = null;
-            Color? glowColorEnd = null;
-            // Any ground container qualifies for the capacity outline — bags, backpacks,
-            // pouches and barrels included. The NonChestGraphics blacklist is about
-            // LOCKPICKING, not about whether something holds items, so it is applied
-            // further down to the teal decision only.
-            bool highlightEnabled = ProfileManager.CurrentProfile != null
+            // Any ground container qualifies for the chest glow: a capacity outline for
+            // bags, backpacks, pouches and barrels too. The NonChestGraphics blacklist is
+            // about LOCKPICKING, so it only decides the teal.
+            ChestGlow chestGlow = ChestGlow.None;
+            if (ProfileManager.CurrentProfile != null
                 && ProfileManager.CurrentProfile.HighlightUnpickedChests
                 && OnGround
-                && ItemData.IsContainer;
-
-            if (highlightEnabled)
+                && ItemData.IsContainer)
             {
-                if (World.OPL.Contains(Serial))
-                {
-                    World.OPL.TryGetNameAndData(Serial, out string oplName, out string oplData);
-                    string oplText = (oplName ?? string.Empty) + "\n" + (oplData ?? string.Empty);
-
-                    // Anything reporting contents other than "(0 items, 0 stones)" gets a
-                    // border, whatever its name says. The name lists below guess at what a
-                    // container is FOR; a non-empty contents line is the server saying what
-                    // is IN it, and that wins.
-                    int? count = PickedChestRegistry.TooltipItemCount(oplText);
-                    bool hasContents = (count ?? 0) > 0
-                        || (PickedChestRegistry.TooltipWeight(oplText) ?? 0) > 0;
-
-                    if (PickedChestRegistry.IsNeverContainer(oplText) && !hasContents)
-                    {
-                        // Not storage at all (decorative, books, game boards). Pin to
-                        // "no glow" — it has no capacity worth reporting. A bookcase that
-                        // turns out to hold books falls through to the capacity outline.
-                        _chestGlowCache = null;
-                        _chestGlowResolved = true;
-                    }
-                    else if (PickedChestRegistry.IsPuzzle(X, Y, World.MapIndex))
-                    {
-                        // IsPuzzle is coord-based and stable across tooltip flicker.
-                        glowColor = _puzzleChestGlowColor;
-                        _chestGlowCache = glowColor;
-                        _chestGlowResolved = true;
-                    }
-                    else
-                    {
-                        bool lockedDown = PickedChestRegistry.IsLockedDown(oplText);
-
-                        // Lockpicking candidacy is narrower than "is a container": a
-                        // backpack, pouch or barrel holds things but is never a pick
-                        // target. Those still earn the capacity outline below.
-                        bool lockCandidate =
-                            !PickedChestRegistry.NonChestGraphics.Contains(Graphic)
-                            && !PickedChestRegistry.IsNotLockpickable(oplText);
-
-                        // A locked-down container is house furniture and can never be a
-                        // lockpicking target. A container that reports its contents at all
-                        // is, by definition, one whose lock isn't stopping us — you cannot
-                        // see inside a locked chest. So the ONLY state that earns the
-                        // pickable-lock teal is "no contents line, and not locked down".
-                        //
-                        // The old rule glowed on count > 0 ("has items") and on a missing
-                        // count at first sighting ("assume unpicked"). Between them every
-                        // chest, crate and shelf in the player's own house lit up bright
-                        // teal — the exact false positive this replaces.
-                        if (lockedDown || count.HasValue)
-                        {
-                            if (lockCandidate && !lockedDown && !hasContents
-                                && PickedChestRegistry.IsPicked(X, Y, World.MapIndex))
-                            {
-                                glowColor = _lootedChestGlowColor;   // we emptied this one
-                            }
-                            else
-                            {
-                                (Color? t, Color? b) = ContainerCapacityOutline(oplText);
-                                glowColor = t;
-                                glowColorEnd = b;
-                            }
-                            _chestGlowCache = glowColor;
-                            _chestGlowResolved = true;
-                        }
-                        else if (_chestGlowResolved)
-                        {
-                            // Tooltip transiently lacks the count line (mid-rebroadcast or
-                            // single-click burst). Reuse the last definitive decision
-                            // rather than backsliding to "assume unpicked".
-                            glowColor = _chestGlowCache;
-                        }
-                        else
-                        {
-                            // Genuinely no contents line yet: either still locked, or the
-                            // OPL hasn't filled in. Only a lockpick candidate earns teal
-                            // here; a closed bag or barrel just gets its capacity outline.
-                            // Deliberately not cached, so the next frame with real data wins.
-                            if (lockCandidate)
-                            {
-                                glowColor = _unpickedChestGlowColor;
-                            }
-                            else
-                            {
-                                (Color? t2, Color? b2) = ContainerCapacityOutline(oplText);
-                                glowColor = t2;
-                                glowColorEnd = b2;
-                            }
-                        }
-                    }
-                }
-                else if (_chestGlowResolved)
-                {
-                    // OPL momentarily not Contains(Serial) — reuse the last decision
-                    // rather than dropping the outline for a frame.
-                    glowColor = _chestGlowCache;
-                }
+                chestGlow = ChestGlowNow();
             }
+            Color? glowColor = chestGlow.Top;
+            Color? glowColorEnd = chestGlow.Bottom;
 
             // Ground loot: appraise dropped weapons/armor/wands so a Vanquishing blade in
             // a pile of junk is visible without hovering every item. Chest glow wins when
@@ -387,16 +255,13 @@ namespace ClassicUO.Game.GameObjects
             bool hasLook = false;
             if (glowColor.HasValue)
             {
-                Color g = glowColor.Value;
-                xray = g == _unpickedChestGlowColor || g == _puzzleChestGlowColor ? AppraisalPalette.XrayChest
-                    : g == _lootedChestGlowColor ? AppraisalPalette.XrayLooted
-                    : AppraisalPalette.XrayCapacity;
+                xray = ChestGlowRules.Xray(chestGlow.Kind);
 
                 // A container someone could carry out of a house, contents and all,
                 // takes the house's loose warning over its chest glow; a stealable one
                 // its stealable look.
-                if (ItemAppraisal.Enabled && AppraisalHighlights.Wins(AppraisalHighlights.Loose(World, this))
-                    && AppraisalHighlights.TryLook(World, this, out look))
+                LoosePlace place = ItemAppraisal.Enabled ? AppraisalHighlights.Loose(World, this) : LoosePlace.None;
+                if (AppraisalHighlights.Wins(place) && AppraisalHighlights.TryLook(World, this, place, out look))
                 {
                     hasLook = true;
                     glowColor = look.Top;
@@ -450,7 +315,7 @@ namespace ClassicUO.Game.GameObjects
 
             if (OutlineColor.HasValue && _outlineOwned && (xray > 0f || hasLook))
             {
-                Client.Game.GetScene<GameScene>()?.RegisterHighlight(this, graphic, posX, posY, depth,
+                GameScene.Instance?.RegisterHighlight(this, graphic, posX, posY, depth,
                     OutlineColor.Value, OutlineColorEnd, xray * hueVec.Z, look, hasLook);
             }
 
