@@ -12,6 +12,12 @@ namespace ClassicUO.Game.Managers
             public readonly string Merged = merged;
         }
 
+        // LabelData holds single-click-derived property text that gets merged into the tooltip
+        // at read time. Stored separately from Data so server-driven Add() calls don't wipe it.
+        public string LabelData;
+        // Time.Ticks of the last AddLabel call; used to group same-burst response packets.
+        public uint LastLabelTick;
+
         private MergedSnapshot _merged;
 
         /// <summary>
