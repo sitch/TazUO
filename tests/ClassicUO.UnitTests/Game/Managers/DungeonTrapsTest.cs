@@ -53,7 +53,6 @@ namespace ClassicUO.UnitTests.Game.Managers
             Assert.Equal((1, 2), Reach(0x10FC));
             Assert.Equal((2, 2), Reach(0x1125));
             Assert.Equal((0, 3), Reach(0x0001));
-            Assert.True(DungeonTraps.ArtOf(0x0001).Guess);
             Assert.True(DungeonTraps.ArtOf(0x3996).Field);
             Assert.False(DungeonTraps.ArtOf(0x119A).Field);
         }
@@ -62,16 +61,6 @@ namespace ClassicUO.UnitTests.Game.Managers
         {
             TrapArt a = DungeonTraps.ArtOf((ushort)graphic);
             return (a.Hurt, a.Spring);
-        }
-
-        [Fact]
-        public void A_trap_springs_on_entering_its_square_not_inside_it()
-        {
-            Assert.True(DungeonTraps.Enters(10, 10, 0, 9, 10, 10, 10));
-            Assert.False(DungeonTraps.Enters(10, 10, 0, 10, 10, 10, 10));
-            Assert.True(DungeonTraps.Enters(10, 10, 3, 14, 14, 13, 13));   // diagonal: a square
-            Assert.False(DungeonTraps.Enters(10, 10, 3, 13, 12, 13, 13));  // already inside
-            Assert.False(DungeonTraps.Enters(10, 10, 3, 15, 14, 14, 14));
         }
 
         [Fact]

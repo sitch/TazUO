@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
 using System;
+using System.Collections.Generic;
 using ClassicUO.Game.GameObjects;
 using ClassicUO.Game.Managers;
 using ClassicUO.Renderer;
@@ -37,8 +38,12 @@ namespace ClassicUO.Game.Scenes
             batcher.SetStencil(DepthStencilState.DepthRead);
             int px = _world.Player.X, py = _world.Player.Y, pz = _world.Player.Z;
 
-            foreach (DungeonTraps.Trap t in DungeonTraps.Near)
+            IReadOnlyList<DungeonTraps.Trap> traps = DungeonTraps.Near;
+
+            for (int n = 0; n < traps.Count; n++)
             {
+                DungeonTraps.Trap t = traps[n];
+
                 if (t.Z > _maxGroundZ)
                     continue;
 
@@ -62,8 +67,8 @@ namespace ClassicUO.Game.Scenes
                             float fill = art.Field ? TRAP_FIELD_FILL : TRAP_FILL;
                             FillTeleportDiamond(batcher, pos, ref off, TrapHurt, fill * pulse, depth);
                             EdgeTeleportDiamond(batcher, pos, off, TrapHurt, pulse, art.Field ? 1f : 2f, depth,
-                                !art.Field || !FieldAt(x, y - 1), !art.Field || !FieldAt(x + 1, y),
-                                !art.Field || !FieldAt(x, y + 1), !art.Field || !FieldAt(x - 1, y));
+                                !art.Field || !DungeonTraps.IsFieldAt(x, y - 1), !art.Field || !DungeonTraps.IsFieldAt(x + 1, y),
+                                !art.Field || !DungeonTraps.IsFieldAt(x, y + 1), !art.Field || !DungeonTraps.IsFieldAt(x - 1, y));
                             continue;
                         }
 
@@ -98,8 +103,12 @@ namespace ClassicUO.Game.Scenes
             Texture2D plate = SolidColorTextureCache.GetTexture(new Color(0x0d, 0x10, 0x17));
             Texture2D rule = SolidColorTextureCache.GetTexture(TrapHurt);
 
-            foreach (DungeonTraps.Trap t in DungeonTraps.Near)
+            IReadOnlyList<DungeonTraps.Trap> traps = DungeonTraps.Near;
+
+            for (int n = 0; n < traps.Count; n++)
             {
+                DungeonTraps.Trap t = traps[n];
+
                 if (t.Z > _maxGroundZ)
                     continue;
 
@@ -123,14 +132,6 @@ namespace ClassicUO.Game.Scenes
                 batcher.Draw(rule, new Rectangle(lx, ly + h - 1, w, 1), new Vector3(0, 0, 1f));
                 rt.Draw(batcher, lx + 3, ly, 1f);
             }
-        }
-
-        private static bool FieldAt(int x, int y)
-        {
-            foreach (DungeonTraps.Trap t in DungeonTraps.Near)
-                if (t.Art.Field && t.X == x && t.Y == y)
-                    return true;
-            return false;
         }
 
         /// <summary>A level diamond at z: dungeon floors are flat, and a trap's reach is a square at its height.</summary>

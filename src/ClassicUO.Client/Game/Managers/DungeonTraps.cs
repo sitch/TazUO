@@ -37,14 +37,13 @@ namespace ClassicUO.Game.Managers
     /// </summary>
     internal readonly struct TrapArt
     {
-        public TrapArt(TrapKind kind, int hurt, int spring, string label, bool field = false, bool guess = false)
+        public TrapArt(TrapKind kind, int hurt, int spring, string label, bool field = false)
         {
             Kind = kind;
             Hurt = hurt;
             Spring = spring;
             Label = label;
             Field = field;
-            Guess = guess;
         }
 
         public readonly TrapKind Kind;
@@ -55,8 +54,6 @@ namespace ClassicUO.Game.Managers
         public readonly string Label;
         /// <summary>A spell's field: passing, so not on the world map and not announced.</summary>
         public readonly bool Field;
-        /// <summary>Told by too little to be sure (no art at all).</summary>
-        public readonly bool Guess;
 
         public bool IsTrap => Kind != TrapKind.None;
     }
@@ -110,7 +107,7 @@ namespace ClassicUO.Game.Managers
             (0x10FC, 0x1102, new TrapArt(TrapKind.StoneFace, 1, 2, "Stone face")),
             (0x110F, 0x1115, new TrapArt(TrapKind.StoneFace, 1, 2, "Stone face")),
             // No art: RunUO's GiantSpikeTrap is built on graphic 1. 10d7 on the tile.
-            (0x0001, 0x0001, new TrapArt(TrapKind.HiddenSpikes, 0, 3, "Hidden spikes?", guess: true)),
+            (0x0001, 0x0001, new TrapArt(TrapKind.HiddenSpikes, 0, 3, "Hidden spikes?")),
             // Spell fields, the ones that hurt or hold whoever walks in. Energy only blocks.
             (0x398C, 0x399F, new TrapArt(TrapKind.FireField, 0, 0, "Fire field", field: true)),
             (0x3E27, 0x3E3A, new TrapArt(TrapKind.FireField, 0, 0, "Fire field", field: true)),
@@ -137,6 +134,8 @@ namespace ClassicUO.Game.Managers
         }
 
         private static readonly List<Trap> _traps = new();
+        /// <summary>The tiles that hold a spell field, as of the last scan: a field's border is drawn only where its neighbour is not one.</summary>
+        private static readonly HashSet<long> _fieldTiles = new();
         private static readonly HashSet<uint> _noted = new();
         private static uint _scannedAt;
         private static int _map = -1;
@@ -144,18 +143,22 @@ namespace ClassicUO.Game.Managers
         /// <summary>The traps near the player at the last scan.</summary>
         public static IReadOnlyList<Trap> Near => _traps;
 
+        /// <summary>Whether a spell field lay on the tile at the last scan.</summary>
+        public static bool IsFieldAt(int x, int y) => _fieldTiles.Contains(Key(x, y));
+
+        private static long Key(int x, int y) => ((long)x << 32) | (uint)y;
+
         /// <summary>What its art alone says; <see cref="TrapArt.IsTrap"/> is false for anything else.</summary>
         public static TrapArt ArtOf(ushort graphic)
         {
-            foreach ((ushort first, ushort last, TrapArt art) in Arts)
-                if (graphic >= first && graphic <= last)
-                    return art;
+            for (int i = 0; i < Arts.Length; i++)
+            {
+                ref readonly (ushort First, ushort Last, TrapArt Art) entry = ref Arts[i];
+                if (graphic >= entry.First && graphic <= entry.Last)
+                    return entry.Art;
+            }
             return default;
         }
-
-        /// <summary>Whether a step from (fx,fy) to (tx,ty) enters the square of <paramref name="range"/> round (x,y), as BaseTrap.CheckRange asks.</summary>
-        public static bool Enters(int x, int y, int range, int fx, int fy, int tx, int ty) =>
-            Within(x, y, range, tx, ty) && !Within(x, y, range, fx, fy);
 
         public static bool Within(int x, int y, int range, int px, int py) =>
             Math.Max(Math.Abs(px - x), Math.Abs(py - y)) <= range;
@@ -171,18 +174,18 @@ namespace ClassicUO.Game.Managers
         {
             if (!enabled || world?.Player == null || world.Map == null)
             {
-                _traps.Clear();
+                Forget();
                 return;
             }
             if (world.MapIndex != _map)
             {
                 _map = world.MapIndex;
-                _traps.Clear();
+                Forget();
             }
             if (Time.Ticks - _scannedAt < SCAN_MS)
                 return;
             _scannedAt = Time.Ticks;
-            _traps.Clear();
+            Forget();
 
             int px = world.Player.X, py = world.Player.Y;
             foreach (Item it in world.Items.Values)
@@ -195,7 +198,9 @@ namespace ClassicUO.Game.Managers
                 if (!art.IsTrap)
                     continue;
                 _traps.Add(new Trap(it.Serial, it.X, it.Y, it.Z, art));
-                if (!art.Field)
+                if (art.Field)
+                    _fieldTiles.Add(Key(it.X, it.Y));
+                else
                     Note(world, it, art);
             }
         }
@@ -206,10 +211,19 @@ namespace ClassicUO.Game.Managers
                 MapMarks.Announce(world, FILE, item.X, item.Y, art.Label, MAP_COLOR, new MarkVoice(HUE, SOUND));
         }
 
-        public static void Clear()
+        private static void Forget()
         {
             _traps.Clear();
+            _fieldTiles.Clear();
+        }
+
+        /// <summary>A new session: nothing seen, nothing noted.</summary>
+        public static void Clear()
+        {
+            Forget();
             _noted.Clear();
+            _map = -1;
+            _scannedAt = 0;
         }
     }
 }
