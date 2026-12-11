@@ -28,12 +28,12 @@ namespace ClassicUO.UnitTests.Game.Managers
         public void Dispose() => _scope.Dispose();
 
         [Fact]
-        public void OnlyLabelTextAnswersASingleClick()
+        public void SpeechThatIsNeverALabelDoesNotAnswerASingleClick()
         {
             Item item = _scope.World.GetOrCreateItem(SERIAL);
             ((Dictionary<uint, long>)Requested.GetValue(null))[SERIAL] = Time.Ticks + 500;
 
-            ForcedTooltipManager.IsObjectTextRequested(_scope.World, item, "Hello there", 0, MessageType.Regular).Should().BeFalse();
+            ForcedTooltipManager.IsObjectTextRequested(_scope.World, item, "Hello there", 0, MessageType.Emote).Should().BeFalse();
             _scope.World.OPL.Contains(SERIAL).Should().BeFalse();   // asks the server, which a test has no socket for
 
             ForcedTooltipManager.IsObjectTextRequested(_scope.World, item, "a wooden chest", 0, MessageType.Label).Should().BeTrue();

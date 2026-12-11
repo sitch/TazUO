@@ -69,15 +69,23 @@ namespace ClassicUO.Game.Managers
 
             // RunUO answers a single-click with LabelTo (an item's name and every property
             // line: "[Exceptional]", "(locked down)", a house sign's "This house is...",
-            // a container's "(N items, M stones)"), always typed Label. Speech from the same
-            // entity inside the window is not a label. Stock old-client servers are not known
-            // to type theirs, so only the merger is strict.
+            // a container's "(N items, M stones)"), typed Label; shard code that answers
+            // with PrivateOverheadMessage types it as it likes, Regular most often, and which
+            // this shard does is unmeasured. So the merger takes Label and Regular and turns
+            // away the speech that is never an answer (emote, whisper, yell, spell, system,
+            // guild). Each type is logged once: a Regular answer seen live says whether the
+            // window can be Label alone. Stock old-client servers are not known to type
+            // theirs, so only the merger is strict.
             if (ForceMerge && type != MessageType.Label)
             {
+                bool regular = type == MessageType.Regular;
                 if (_ignoredTypesLogged.Add(type))
-                    Log.Info($"Label window: {type} text from {parent.Serial:X8} is not a single-click answer: \"{text}\"");
+                    Log.Info(regular
+                        ? $"Label window: Regular text from {parent.Serial:X8} taken as a single-click answer: \"{text}\""
+                        : $"Label window: {type} text from {parent.Serial:X8} is not a single-click answer: \"{text}\"");
 
-                return false;
+                if (!regular)
+                    return false;
             }
 
             // Action feedback ("You are unable to pick this lock", "The lock quickly yields
