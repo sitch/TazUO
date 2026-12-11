@@ -6,17 +6,7 @@ namespace ClassicUO.UnitTests.Game.Managers
     public class AppraisalRulesTest
     {
         private static ItemAppraisal.Result Graded(string text, ushort graphic, ushort hue = 0, bool onGround = true,
-            bool isFixed = false)
-        {
-            var r = ItemAppraisal.Parse(text);
-            r.Fixed = isFixed;
-            string[] lines = text.Split('\n');
-            r.Name = lines.Length > 1 ? lines[0] + "\n" + lines[1] : lines[0];
-            r.Graphic = graphic;
-            r.Hue = hue;
-            r.OnGround = onGround;
-            return ItemAppraisal.Recolor(r);
-        }
+            bool isFixed = false) => AppraisalTestKit.Graded(text, graphic, hue, onGround, isFixed);
 
         // ── Spell scrolls ───────────────────────────────────────────────────────────
 

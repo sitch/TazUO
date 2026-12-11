@@ -19,14 +19,7 @@ namespace ClassicUO.UnitTests.Game.Managers
             return r;
         }
 
-        // Name is set by the cache from the OPL (name + first data line), not by Parse.
-        private static ItemAppraisal.Result Graded(string text)
-        {
-            var r = ItemAppraisal.Parse(text);
-            string[] lines = text.Split('\n');
-            r.Name = lines.Length > 1 ? lines[0] + "\n" + lines[1] : lines[0];
-            return ItemAppraisal.Recolor(r);
-        }
+        private static ItemAppraisal.Result Graded(string text) => AppraisalTestKit.Graded(text);
 
         // ── Seeds ───────────────────────────────────────────────────────────────────
 

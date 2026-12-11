@@ -16,7 +16,7 @@ namespace ClassicUO.UnitTests.Game.Managers
     [Collection(CurrentProfileCollection.Name)]
     public class ItemAppraisalMemoTest : IDisposable
     {
-        private const uint SEED = 0x40000010;
+        private const uint SEED = AppraisalTestKit.FirstSerial + 0x100000; // clear of LockedDownLabelsTest's 8192
         private readonly Profile _previousProfile = ProfileManager.CurrentProfile;
 
         public ItemAppraisalMemoTest()

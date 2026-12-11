@@ -31,9 +31,9 @@ namespace ClassicUO.UnitTests.Game.Managers
         {
             var world = new World();
             for (uint i = 0; i < 20; i++)
-                world.GetOrCreateItem(0x40000000 + i);
+                world.GetOrCreateItem(AppraisalTestKit.FirstSerial + i);
             for (uint i = 0; i < MAX; i++)
-                Touch(world, 0x40000000 + i);
+                Touch(world, AppraisalTestKit.FirstSerial + i);
             Assert.Equal(MAX, LockedDownLabels.Count);
 
             Touch(world, 0x50000000);
@@ -46,11 +46,11 @@ namespace ClassicUO.UnitTests.Game.Managers
         {
             var world = new World();
             for (uint i = 0; i < MAX + 1; i++)
-                world.GetOrCreateItem(0x40000000 + i);
+                world.GetOrCreateItem(AppraisalTestKit.FirstSerial + i);
             for (uint i = 0; i < MAX; i++)
-                Touch(world, 0x40000000 + i);
+                Touch(world, AppraisalTestKit.FirstSerial + i);
 
-            Touch(world, 0x40000000 + MAX);
+            Touch(world, AppraisalTestKit.FirstSerial + MAX);
 
             Assert.InRange(LockedDownLabels.Count, MAX / 2, MAX);
             Assert.True(LockedDownLabels.Count < MAX);
