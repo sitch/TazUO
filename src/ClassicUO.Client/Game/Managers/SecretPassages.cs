@@ -30,8 +30,6 @@ namespace ClassicUO.Game.Managers
         public const string FILE = "in_mani_ylem_secrets.csv";
         /// <summary>Journal hue: the labels' lime.</summary>
         private const ushort HUE = 68;
-        /// <summary>One sound at most this often, so a dungeon full of levers gives one.</summary>
-        private const uint SOUND_GAP_MS = 4000;
         /// <summary>How long a false-wall answer stands; chunks load and walls are taken away.</summary>
         private const uint WALL_RECHECK_MS = 3000;
         /// <summary>More item walls than this round one, itself counted, is a building the staff made.</summary>
@@ -70,7 +68,6 @@ namespace ClassicUO.Game.Managers
         private static readonly Dictionary<uint, (int X, int Y, bool Yes, uint At)> _walls = new();
         private static readonly HashSet<uint> _announced = new();
         private static readonly HashSet<uint> _noted = new();
-        private static uint _lastSound;
 
         /// <summary>The kind its art alone says: a door, a switch, or neither.</summary>
         public static SecretKind KindOf(ushort graphic)
@@ -131,28 +128,19 @@ namespace ClassicUO.Game.Managers
             string what = style.Label ?? (kind == SecretKind.Door ? "Secret door"
                 : kind == SecretKind.Switch ? "Switch" : "False wall?");
 
+            ushort hue = style.LabelHue != 0 ? style.LabelHue : HUE;
+
             if (kind == SecretKind.Wall)
             {
                 if (_announced.Add(item.Serial))
-                    Say(world, what, style);
+                    MapMarks.Say(world, what, hue, style.Sound);
                 return;
             }
 
             if (!_noted.Add(item.Serial))
                 return;
             string color = $"#{style.Color.R:X2}{style.Color.G:X2}{style.Color.B:X2}";
-            if (MapMarks.Note(FILE, item.X, item.Y, world.MapIndex, what, color, out _) == MapMarks.Outcome.New)
-                Say(world, what + " · now on your map", style);
-        }
-
-        private static void Say(World world, string text, LooseStyle style)
-        {
-            if (style.Sound != 0 && (_lastSound == 0 || Time.Ticks - _lastSound >= SOUND_GAP_MS))
-            {
-                _lastSound = Time.Ticks;
-                Client.Game.Audio?.PlaySound(style.Sound);
-            }
-            GameActions.Print(world, "※ " + text, style.LabelHue != 0 ? style.LabelHue : HUE);
+            MapMarks.Announce(world, FILE, item.X, item.Y, what, color, new MarkVoice(hue, style.Sound));
         }
 
         // ── False walls ─────────────────────────────────────────────────────────────
@@ -193,7 +181,7 @@ namespace ClassicUO.Game.Managers
             {
                 for (int dy = -1; dy <= 1; dy++)
                 {
-                    for (GameObject o = First(world, item.X + dx, item.Y + dy); o != null; o = o.TNext)
+                    for (GameObject o = TileObjects.First(world, item.X + dx, item.Y + dy); o != null; o = o.TNext)
                     {
                         if (o is Static s)
                         {
@@ -208,14 +196,6 @@ namespace ClassicUO.Game.Managers
                 }
             }
             return beside && items <= WALL_MAX;
-        }
-
-        private static GameObject First(World world, int x, int y)
-        {
-            GameObject o = world.Map.GetTile(x, y, false);
-            while (o?.TPrevious != null)
-                o = o.TPrevious;
-            return o;
         }
 
         public static void Clear()

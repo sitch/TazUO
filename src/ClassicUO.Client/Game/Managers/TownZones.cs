@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
+using ClassicUO.Game.UI.Gumps;
 using ClassicUO.Utility.Logging;
 
 namespace ClassicUO.Game.Managers
@@ -12,7 +13,9 @@ namespace ClassicUO.Game.Managers
     /// Where the towns are, for the loose-item highlight: the guard zones the world map
     /// already draws (Data/Client, named by the palette's loose.zones). The polygons
     /// trace tile corners around the union of RunUO's end-exclusive rects, so a tile is
-    /// in when its centre is. The file is re-read when it changes, as the map does.
+    /// in when its centre is. The file is read as the world map reads it
+    /// (<see cref="WorldMapGump.ZonesFile"/>) and re-read when it changes. A file that
+    /// fails to parse is not retried until it changes again.
     /// </summary>
     internal static class TownZones
     {
@@ -32,6 +35,11 @@ namespace ClassicUO.Game.Managers
         private static string _path;
         private static DateTime _mtime;
         private static uint _nextCheck;
+
+        /// <summary>How many times a file has been parsed; a test's way to see that a bad file is left alone.</summary>
+        internal static int Parses { get; private set; }
+
+        internal static int ZoneCount => _zones.Length;
         private static readonly Dictionary<long, bool> _cache = new();
 
         /// <summary>True when the tile lies in a guard zone of this map.</summary>
@@ -82,89 +90,97 @@ namespace ClassicUO.Game.Managers
                 return;
             _nextCheck = Time.Ticks + CHECK_MS;
 
-            string path = Path.Combine(CUOEnviroment.ExecutablePath, "Data", "Client", AppraisalPalette.LooseZones);
+            Refresh(Path.Combine(CUOEnviroment.ExecutablePath, "Data", "Client", AppraisalPalette.LooseZones));
+        }
+
+        /// <summary>Reads <paramref name="path"/> when it is new or has changed since the last look.</summary>
+        internal static void Refresh(string path)
+        {
             try
             {
                 if (!File.Exists(path))
                 {
-                    Clear(path);
+                    Forget(path, default);
                     return;
                 }
+
                 DateTime mtime = File.GetLastWriteTimeUtc(path);
                 if (path == _path && mtime == _mtime)
                     return;
-                Load(path);
+
+                // Recorded before the parse, so a file that fails is looked at again only once it changes.
                 _path = path;
                 _mtime = mtime;
+
+                try
+                {
+                    Parses++;
+                    Load(path);
+                }
+                catch (Exception e)
+                {
+                    Log.Warn($"town zones: {path}: {e.Message}");
+                    Forget(path, mtime);
+                }
             }
             catch (Exception e)
             {
                 Log.Warn($"town zones: {path}: {e.Message}");
-                Clear(path);
+                Forget(path, default);
             }
         }
 
-        private static void Clear(string path)
+        /// <summary>No zones; <paramref name="mtime"/> is the file's, so an unchanged bad file is not read again.</summary>
+        private static void Forget(string path, DateTime mtime)
         {
             _zones = Array.Empty<Zone>();
             _map = -1;
             _path = path;
-            _mtime = default;
+            _mtime = mtime;
             _cache.Clear();
         }
 
         private static void Load(string path)
         {
-            using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(path));
-            JsonElement root = doc.RootElement;
-            int map = root.TryGetProperty("MapIndex", out JsonElement mi) && mi.TryGetInt32(out int m) ? m : 0;
+            WorldMapGump.ZonesFile file = JsonSerializer.Deserialize(File.ReadAllText(path), ZonesJsonContext.Default.ZonesFile);
 
             var zones = new List<Zone>();
-            if (root.TryGetProperty("Zones", out JsonElement ze) && ze.ValueKind == JsonValueKind.Array)
+            foreach (WorldMapGump.ZonesFileZoneData data in file?.Zones ?? new List<WorldMapGump.ZonesFileZoneData>())
             {
-                foreach (JsonElement z in ze.EnumerateArray())
-                {
-                    Zone zone = Parse(z);
-                    if (zone != null) zones.Add(zone);
-                }
+                Zone zone = Parse(data.Polygon);
+                if (zone != null)
+                    zones.Add(zone);
             }
 
             _zones = zones.ToArray();
-            _map = map;
+            _map = file?.MapIndex ?? 0;
             _cache.Clear();
         }
 
-        internal static bool TryParsePolygon(JsonElement z, out int[] xs, out int[] ys)
+        /// <summary>A zone from a world map polygon, or null when it has fewer than three corners.</summary>
+        private static Zone Parse(List<List<int>> polygon)
         {
-            xs = ys = null;
-            if (!z.TryGetProperty("Polygon", out JsonElement pe) || pe.ValueKind != JsonValueKind.Array)
-                return false;
-            var lx = new List<int>();
-            var ly = new List<int>();
-            foreach (JsonElement p in pe.EnumerateArray())
-            {
-                if (p.ValueKind != JsonValueKind.Array || p.GetArrayLength() < 2) continue;
-                if (!p[0].TryGetInt32(out int x) || !p[1].TryGetInt32(out int y)) continue;
-                lx.Add(x);
-                ly.Add(y);
-            }
-            if (lx.Count < 3) return false;
-            xs = lx.ToArray();
-            ys = ly.ToArray();
-            return true;
-        }
+            var xs = new List<int>();
+            var ys = new List<int>();
 
-        private static Zone Parse(JsonElement z)
-        {
-            if (!TryParsePolygon(z, out int[] xs, out int[] ys))
-                return null;
-            var zone = new Zone { Xs = xs, Ys = ys, MinX = int.MaxValue, MinY = int.MaxValue, MaxX = int.MinValue, MaxY = int.MinValue };
-            for (int i = 0; i < xs.Length; i++)
+            foreach (List<int> point in polygon ?? new List<List<int>>())
             {
-                zone.MinX = Math.Min(zone.MinX, xs[i]);
-                zone.MaxX = Math.Max(zone.MaxX, xs[i]);
-                zone.MinY = Math.Min(zone.MinY, ys[i]);
-                zone.MaxY = Math.Max(zone.MaxY, ys[i]);
+                if (point == null || point.Count < 2)
+                    continue;
+                xs.Add(point[0]);
+                ys.Add(point[1]);
+            }
+
+            if (xs.Count < 3)
+                return null;
+
+            var zone = new Zone { Xs = xs.ToArray(), Ys = ys.ToArray(), MinX = int.MaxValue, MinY = int.MaxValue, MaxX = int.MinValue, MaxY = int.MinValue };
+            for (int i = 0; i < zone.Xs.Length; i++)
+            {
+                zone.MinX = Math.Min(zone.MinX, zone.Xs[i]);
+                zone.MaxX = Math.Max(zone.MaxX, zone.Xs[i]);
+                zone.MinY = Math.Min(zone.MinY, zone.Ys[i]);
+                zone.MaxY = Math.Max(zone.MaxY, zone.Ys[i]);
             }
             return zone;
         }

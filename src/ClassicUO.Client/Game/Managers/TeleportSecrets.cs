@@ -29,7 +29,8 @@ namespace ClassicUO.Game.Managers
         public const int LEDGE_TILES = 6;
         /// <summary>This far round (<see cref="TeleportTargets.Destination.Detour"/>), a tile is no longer on the way anywhere.</summary>
         public const float FAR_ROUND = 0.5f;
-        private const int LEVEL = 6;
+        /// <summary>Two standing heights nearer than this are one level: a stair and its foot.</summary>
+        public const int LEVEL = 6;
 
         internal readonly record struct Spot(int X, int Y, int Z, int Walk, float Detour, bool Hidden, bool Building = false);
 

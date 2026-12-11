@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
 using System;
+using System.Collections.Generic;
 using ClassicUO.Game.GameObjects;
 using ClassicUO.Game.Managers;
 using ClassicUO.Input;
@@ -47,8 +48,11 @@ namespace ClassicUO.Game.Scenes
             TeleportTargets t = TeleportTargets.Instance;
             batcher.SetStencil(DepthStencilState.DepthRead);
 
-            foreach (TeleportTargets.Destination d in TeleportTargets.Instance.Destinations)
+            IReadOnlyList<TeleportTargets.Destination> destinations = t.Destinations;
+
+            for (int i = 0; i < destinations.Count; i++)
             {
+                TeleportTargets.Destination d = destinations[i];
                 GameObject obj = d.Object;
 
                 if (obj.IsDestroyed || !TeleportTileShown(obj))
@@ -130,14 +134,7 @@ namespace ClassicUO.Game.Scenes
             int walk = targets.WalkSteps(obj.X, obj.Y, z);
             bool ok = verdict == TeleportVerdict.Ok;
             Color color = !ok ? TeleportRefused : secret != TeleportSecret.None ? TeleportSecretShade(secret) : walk >= 0 ? TeleportWalkable : TeleportOnly;
-            string name = secret switch
-            {
-                TeleportSecret.Gap => "★ Through a gap",
-                TeleportSecret.Ledge => "★ Nook",
-                TeleportSecret.Hidden => "★ Out of sight",
-                TeleportSecret.Building => targets.UnderCover(obj.X, obj.Y, z) ? "★ Upstairs" : "★ On the building",
-                _ => walk < 0 ? "★ Teleport" : "Teleport",
-            };
+            string name = SecretName(secret, targets, obj.X, obj.Y, z, walk < 0 ? "★ Teleport" : "Teleport");
             string text = verdict switch
             {
                 TeleportVerdict.Ok => walk > 2 * range + 6 ? $"{name} · {range} (walk {walk})" : $"{name} · {range}",
@@ -151,19 +148,27 @@ namespace ClassicUO.Game.Scenes
             FillTeleportDiamond(batcher, pos, ref off, color, 0.3f, 0f);
             EdgeTeleportDiamond(batcher, pos, off, color, 1f, 2f, 0f, true, true, true, true);
 
-            RenderedText rt = HighlightLabel(text, TELEPORT_HUE_TEXT);
-            int w = rt.Width + 6;
-            int h = rt.Height + 3;
-            int lx = (int)pos.X + 22 - (w >> 1);
-            int ly = (int)pos.Y - off.Top - h - 8;
-
-            batcher.Draw(SolidColorTextureCache.GetTexture(new Color(0x0d, 0x10, 0x17)), new Rectangle(lx, ly, w, h), new Vector3(0, 0, 0.8f));
             // The time left, or the cast's progress, along the foot in the verdict's colour.
             float span = targets.Active ? targets.Remaining : targets.CastProgress;
-            batcher.Draw(SolidColorTextureCache.GetTexture(color), new Rectangle(lx, ly + h - 2, w, 2), new Vector3(0, 0, 0.3f));
-            batcher.Draw(SolidColorTextureCache.GetTexture(color), new Rectangle(lx, ly + h - 2, Math.Max(2, (int)(w * span)), 2), new Vector3(0, 0, 1f));
-            rt.Draw(batcher, lx + 3, ly, 1f);
+            DrawPlateLabel(
+                batcher, HighlightLabel(text, TELEPORT_HUE_TEXT), (int)pos.X + 22, (int)pos.Y - off.Top - 8,
+                color, 2, 3, 0.8f, span
+            );
         }
+
+        /// <summary>
+        /// What a find is called: "★ Nook", "★ Upstairs" and the like, or <paramref name="plain"/> for an
+        /// ordinary tile.
+        /// </summary>
+        private static string SecretName(TeleportSecret secret, TeleportTargets targets, int x, int y, int z, string plain) =>
+            secret switch
+            {
+                TeleportSecret.Gap => "★ Through a gap",
+                TeleportSecret.Ledge => "★ Nook",
+                TeleportSecret.Hidden => "★ Out of sight",
+                TeleportSecret.Building => targets.UnderCover(x, y, z) ? "★ Upstairs" : "★ On the building",
+                _ => plain,
+            };
 
         /// <summary>Only a tile that is drawn: nothing over the player's ceiling, no hidden roof.</summary>
         private bool TeleportTileShown(GameObject obj)
@@ -183,14 +188,17 @@ namespace ClassicUO.Game.Scenes
             };
         }
 
+        /// <summary>The screen plane's point under the middle of tile x,y at height 0.</summary>
+        private Vector2 TileCenter(int x, int y) => new((x - y) * 22 - _offset.X, (x + y) * 22 - _offset.Y);
+
         /// <summary>The tile's diamond: along the slope for land, level at z for a floor or a table.</summary>
         private void TeleportDiamond(GameObject obj, int z, out Vector2 pos, out UltimaBatcher2D.YOffsets off)
         {
             int x = obj.X, y = obj.Y;
-            pos = new Vector2((x - y) * 22 - _offset.X - 22, (x + y) * 22 - _offset.Y - 22);
 
             if (obj is Land { IsStretched: true })
             {
+                pos = TileCenter(x, y) - new Vector2(22, 22);
                 off = new UltimaBatcher2D.YOffsets
                 {
                     Top = _world.Map.GetTileZ(x, y) << 2,
@@ -201,9 +209,16 @@ namespace ClassicUO.Game.Scenes
             }
             else
             {
-                int level = z << 2;
-                off = new UltimaBatcher2D.YOffsets { Top = level, Right = level, Left = level, Bottom = level };
+                LevelDiamond(x, y, z, out pos, out off);
             }
+        }
+
+        /// <summary>A level diamond at z: dungeon floors are flat, and a trap's reach is a square at its height.</summary>
+        private void LevelDiamond(int x, int y, int z, out Vector2 pos, out UltimaBatcher2D.YOffsets off)
+        {
+            pos = TileCenter(x, y) - new Vector2(22, 22);
+            int level = z << 2;
+            off = new UltimaBatcher2D.YOffsets { Top = level, Right = level, Left = level, Bottom = level };
         }
 
         private static void FillTeleportDiamond(UltimaBatcher2D batcher, Vector2 pos, ref UltimaBatcher2D.YOffsets off, Color color, float alpha, float depth)

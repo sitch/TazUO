@@ -33,8 +33,19 @@ namespace ClassicUO.Game.Managers.SpellVisualRange
         // Summon Daemon, Earth / Fire / Water Elemental.
         private static readonly HashSet<int> LongCastSpellIds = new() { 32, 33, 40, 52, 58, 60, 61, 62, 63, 64 };
 
+        /// <summary>
+        /// Sets the shard's cast and recovery times as an overlay on each Magery spell
+        /// (<see cref="SpellRangeInfo.ShardCastTime"/>): every reader of CastTime and RecoveryTime sees
+        /// them, while the player's own values, the only ones saved, are left as they were.
+        /// </summary>
         public static void LoadAndApply(Dictionary<int, SpellRangeInfo> cache)
         {
+            foreach (SpellRangeInfo entry in cache.Values)
+            {
+                entry.ShardCastTime = null;
+                entry.ShardRecoveryTime = null;
+            }
+
             if (ProfileManager.CurrentProfile?.UseShardSpellTimings != true)
                 return;
 
@@ -99,27 +110,26 @@ namespace ClassicUO.Game.Managers.SpellVisualRange
 
                     if (castBySpell.TryGetValue(key, out (double? avg, int samples) sample) && sample.samples > 0 && sample.avg.HasValue)
                     {
-                        entry.CastTime = Math.Max(0.0, sample.avg.Value - CALIBRATION_ROUND_TRIP_SEC);
+                        entry.ShardCastTime = Math.Max(0.0, sample.avg.Value - CALIBRATION_ROUND_TRIP_SEC);
                     }
                     else
                     {
-                        entry.CastTime = FALLBACK_CIRCLE1_CAST_SEC + CAST_INCREMENT_PER_CIRCLE_SEC * (circle - 1);
-                        if (LongCastSpellIds.Contains(entry.ID))
-                            entry.CastTime += LONG_CAST_EXTRA_SEC;
+                        entry.ShardCastTime = FALLBACK_CIRCLE1_CAST_SEC + CAST_INCREMENT_PER_CIRCLE_SEC * (circle - 1)
+                            + (LongCastSpellIds.Contains(entry.ID) ? LONG_CAST_EXTRA_SEC : 0.0);
                         extrapolatedCount++;
                     }
 
                     if (recoveryBySpell.TryGetValue(key, out double? spellMin) && spellMin.HasValue)
-                        entry.RecoveryTime = spellMin.Value;
+                        entry.ShardRecoveryTime = spellMin.Value;
                     else if (recoveryByCircle.TryGetValue(circle, out double? circMax) && circMax.HasValue)
-                        entry.RecoveryTime = circMax.Value;
+                        entry.ShardRecoveryTime = circMax.Value;
                     else
-                        entry.RecoveryTime = FALLBACK_RECOVERY_SEC;
+                        entry.ShardRecoveryTime = FALLBACK_RECOVERY_SEC;
 
                     overrideCount++;
                 }
 
-                Log.Info($"[ShardTimings] Loaded {shard} profile (calibrated {calibratedAt}), overrode CastTime/RecoveryTime on {overrideCount} Magery spells ({extrapolatedCount} extrapolated).");
+                Log.Info($"[ShardTimings] Loaded {shard} profile (calibrated {calibratedAt}), overlaid CastTime/RecoveryTime on {overrideCount} Magery spells ({extrapolatedCount} extrapolated).");
             }
             catch (Exception ex)
             {

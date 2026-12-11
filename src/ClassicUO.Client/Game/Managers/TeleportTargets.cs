@@ -39,8 +39,8 @@ namespace ClassicUO.Game.Managers
         /// <summary>A place to climb from is worth showing this many steps off.</summary>
         private const int CLIMB_STEPS = 24;
         private const int OUTCOME_MS = 3000;
-        /// <summary>Two standing heights nearer than this are one level: a stair and its foot.</summary>
-        private const int LEVEL = 6;
+        /// <summary>A walk reaches a destination if it stands this near its height: slopes and stairs stand a little off the average.</summary>
+        private const int WALK_Z_TOLERANCE = 5;
         /// <summary>A walk this many steps longer than the straight one is as good as none for the shading.</summary>
         private const float DETOUR_STEPS = 24f;
         /// <summary>The cast is 1.1 s; past this with no cursor it has failed unseen.</summary>
@@ -51,8 +51,10 @@ namespace ClassicUO.Game.Managers
         internal const float CURSOR_SEC = 30f;
         /// <summary>Hints wait for the player to stand this long, so a walk costs nothing.</summary>
         private const uint HINT_WAIT_MS = 600;
-        /// <summary>With no cursor the verdicts only drift with doors and people: judged this seldom.</summary>
+        /// <summary>With no cursor the verdicts only drift with doors and people: judged no oftener than this when something moved.</summary>
         private const uint HINT_REFRESH_MS = 1500;
+        /// <summary>How often the surroundings are looked over for a change while hinting.</summary>
+        private const uint HINT_SCAN_MS = 250;
         /// <summary>Magery below this can't cast the 3rd circle often enough to want the hints.</summary>
         private const float HINT_MAGERY = 30f;
         private const int MAGERY = 25;
@@ -86,7 +88,16 @@ namespace ClassicUO.Game.Managers
             public readonly List<TeleportPiece> Pieces = new();
             public ushort LandId;
             public bool LandImpassable;
-            public bool House;
+            /// <summary>Whether the tile is in a house; asked of every house, so only when a verdict needs it.</summary>
+            public bool? House;
+
+            public void Reset()
+            {
+                Pieces.Clear();
+                LandId = 0;
+                LandImpassable = false;
+                House = null;
+            }
         }
 
         private struct Attempt
@@ -100,6 +111,8 @@ namespace ClassicUO.Game.Managers
 
         private World _world;
         private readonly Dictionary<(int, int), Cell> _cells = new();
+        /// <summary>Cells of earlier verdicts, kept for the next: a judge reads some hundreds, a search for climbs some thousands.</summary>
+        private readonly Stack<Cell> _spareCells = new();
         private readonly Dictionary<(int x, int y), List<(int z, int steps)>> _walk = new();
         private readonly Queue<(int x, int y, sbyte z, int steps)> _queue = new();
         private readonly HashSet<(int, int, int)> _seen = new();
@@ -110,6 +123,8 @@ namespace ClassicUO.Game.Managers
         private readonly Dictionary<(int x, int y), List<(int z, bool only)>> _levels = new();
         private (int x, int y, int z, int map) _at;
         private uint _judgedAt, _floodedAt;
+        /// <summary>Redoes the hints when what stands about the player (<see cref="Surroundings"/>) has changed.</summary>
+        private TeleportChangeGate _hintGate = new(HINT_SCAN_MS, HINT_REFRESH_MS);
         private bool _valid;
 
         private List<TeleportClimbs.Climb> _climbs = new();
@@ -125,7 +140,9 @@ namespace ClassicUO.Game.Managers
         private (uint serial, int x, int y, int z, ushort graphic) _targetBefore;
         private Attempt _attempt;
 
-        private TeleportTargets() { }
+        private readonly Func<ulong> _readSurroundings;
+
+        private TeleportTargets() => _readSurroundings = () => Surroundings(_world);
 
         public IReadOnlyList<Destination> Destinations => _destinations;
 
@@ -254,18 +271,20 @@ namespace ClassicUO.Game.Managers
             var at = (world.Player.X, world.Player.Y, world.Player.Z, world.Map.Index);
             bool moved = !_valid || at != _at;
 
-            if (!_valid || at != _at)
+            if (moved)
             {
                 _at = at;
-                Flood();
-                Judge();
+                Refresh(world);
+            }
+            else if (Hinting)
+            {
+                RefreshHints(world);
             }
             else if (Time.Ticks - _floodedAt > FLOOD_MS)
             {
-                Flood();
-                Judge();
+                Refresh(world);
             }
-            else if (Time.Ticks - _judgedAt > (Hinting ? HINT_REFRESH_MS : REFRESH_MS))
+            else if (Time.Ticks - _judgedAt > REFRESH_MS)
             {
                 Judge();
             }
@@ -275,6 +294,61 @@ namespace ClassicUO.Game.Managers
             SearchClimbs(moved);
 
             return true;
+        }
+
+        private void Refresh(World world)
+        {
+            Flood();
+            Judge();
+            if (Hinting)
+                _hintGate.Accept(Surroundings(world));
+        }
+
+        /// <summary>
+        /// With no cursor the verdicts change only when something near moves, opens or appears, so the
+        /// surroundings are looked over (cheaply, <see cref="HINT_SCAN_MS"/>) and the verdicts redone,
+        /// no oftener than <see cref="HINT_REFRESH_MS"/>, only when they differ (<see cref="TeleportChangeGate"/>).
+        /// </summary>
+        private void RefreshHints(World world)
+        {
+            if (_hintGate.Due(Time.Ticks, _judgedAt, _readSurroundings))
+                Refresh(world);
+        }
+
+        /// <summary>
+        /// The things the verdicts and the walk depend on, as one number: every item on the ground and every
+        /// creature within the flood's reach, by serial, tile and look (a door opening changes its graphic).
+        /// A sum of per-thing hashes, so it does not depend on the order the world holds them in.
+        /// </summary>
+        private static ulong Surroundings(World world)
+        {
+            int px = world.Player.X, py = world.Player.Y;
+            ulong sum = 0;
+
+            foreach (Item item in world.Items.Values)
+            {
+                if (item.OnGround && !item.IsDestroyed && Math.Abs(item.X - px) <= FLOOD_RADIUS && Math.Abs(item.Y - py) <= FLOOD_RADIUS)
+                    sum += Hash(item.Serial, item.X, item.Y, item.Z, item.Graphic);
+            }
+
+            foreach (Mobile mobile in world.Mobiles.Values)
+            {
+                if (!mobile.IsDestroyed && Math.Abs(mobile.X - px) <= FLOOD_RADIUS && Math.Abs(mobile.Y - py) <= FLOOD_RADIUS)
+                    sum += Hash(mobile.Serial, mobile.X, mobile.Y, mobile.Z, 0);
+            }
+
+            return sum;
+        }
+
+        internal static ulong Hash(uint serial, int x, int y, int z, int look)
+        {
+            ulong h = serial;
+            h = h * 0x100000001B3UL + (uint)x;
+            h = h * 0x100000001B3UL + (uint)y;
+            h = h * 0x100000001B3UL + (uint)(z + 128);
+            h = h * 0x100000001B3UL + (uint)look;
+            h *= 0x9E3779B97F4A7C15UL;
+            return h ^ (h >> 31);
         }
 
         /// <summary>
@@ -298,12 +372,33 @@ namespace ClassicUO.Game.Managers
             return Time.Ticks - _standingSince >= HINT_WAIT_MS;
         }
 
+        /// <summary>
+        /// A new session (logout, another character): nothing of the old world is kept, the world itself
+        /// included.
+        /// </summary>
+        public void Reset()
+        {
+            _wasActive = Casting = Hinting = false;
+            _attempt = default;
+            _cursorCount = 0;
+            _wordsSpell = 0;
+            _cursorTeleports = false;
+            _standing = default;
+            _standingSince = 0;
+            _climbSearchAt = 0;
+            _climbsFound = null;
+            _hintGate = new TeleportChangeGate(HINT_SCAN_MS, HINT_REFRESH_MS);
+            Clear();
+            _world = null;
+        }
+
         private void Clear()
         {
-            if (!_valid)
+            // A script asking for a verdict with the overlay off fills cells too.
+            if (!_valid && _cells.Count == 0)
                 return;
             _valid = false;
-            _cells.Clear();
+            ReleaseCells();
             _walk.Clear();
             _destinations.Clear();
             _spots.Clear();
@@ -322,7 +417,7 @@ namespace ClassicUO.Game.Managers
             {
                 foreach ((int other, bool otherOnly) in levels)
                 {
-                    if (otherOnly == only && Math.Abs(other - z) <= LEVEL)
+                    if (otherOnly == only && Math.Abs(other - z) <= TeleportSecrets.LEVEL)
                         return true;
                 }
             }
@@ -336,7 +431,7 @@ namespace ClassicUO.Game.Managers
         {
             _judgedAt = Time.Ticks;
             _valid = true;
-            _cells.Clear();
+            ReleaseCells();
             _destinations.Clear();
             _spots.Clear();
             _levels.Clear();
@@ -349,7 +444,8 @@ namespace ClassicUO.Game.Managers
                 {
                     for (GameObject obj = First(x, y); obj != null; obj = obj.TNext)
                     {
-                        if (!Destined(obj, out int z, out _) || Verdict(obj) != TeleportVerdict.Ok)
+                        // A creature on a tile only blocks it; it is never a destination, so it is not looked at.
+                        if (obj is Mobile || !Destined(obj, out int z, out int aim) || VerdictAt(obj, z, aim) != TeleportVerdict.Ok)
                             continue;
 
                         int walk = WalkSteps(x, y, z);
@@ -377,11 +473,11 @@ namespace ClassicUO.Game.Managers
         }
 
         /// <summary>What the server would say to this object being targeted now.</summary>
-        public TeleportVerdict Verdict(GameObject obj)
-        {
-            if (!Destined(obj, out int z, out int aim))
-                return TeleportVerdict.Blocked;
+        public TeleportVerdict Verdict(GameObject obj) =>
+            Destined(obj, out int z, out int aim) ? VerdictAt(obj, z, aim) : TeleportVerdict.Blocked;
 
+        private TeleportVerdict VerdictAt(GameObject obj, int z, int aim)
+        {
             PlayerMobile p = _world.Player;
             TeleportVerdict verdict = TeleportRules.Judge(this, p.X, p.Y, p.Z, obj.X, obj.Y, z, aim);
 
@@ -516,14 +612,18 @@ namespace ClassicUO.Game.Managers
 
         public IReadOnlyList<TeleportPiece> Pieces(int x, int y) => At(x, y).Pieces;
 
-        public bool House(int x, int y) => At(x, y).House;
+        public bool House(int x, int y)
+        {
+            Cell cell = At(x, y);
+            return cell.House ??= InHouse(x, y);
+        }
 
         private Cell At(int x, int y)
         {
             if (_cells.TryGetValue((x, y), out Cell cell))
                 return cell;
 
-            cell = new Cell();
+            cell = _spareCells.Count > 0 ? _spareCells.Pop() : new Cell();
 
             for (GameObject obj = First(x, y); obj != null; obj = obj.TNext)
             {
@@ -538,21 +638,23 @@ namespace ClassicUO.Game.Managers
                 }
             }
 
-            cell.House = InHouse(x, y);
             _cells[(x, y)] = cell;
 
             return cell;
         }
 
-        private GameObject First(int x, int y)
+        private void ReleaseCells()
         {
-            GameObject obj = _world.Map.GetTile(x, y, false);
+            foreach (Cell cell in _cells.Values)
+            {
+                cell.Reset();
+                _spareCells.Push(cell);
+            }
 
-            while (obj?.TPrevious != null)
-                obj = obj.TPrevious;
-
-            return obj;
+            _cells.Clear();
         }
+
+        private GameObject First(int x, int y) => TileObjects.First(_world, x, y);
 
         private static bool TryPiece(GameObject obj, out TeleportPiece piece)
         {
@@ -673,7 +775,7 @@ namespace ClassicUO.Game.Managers
             _queue.Enqueue((x, y, z, steps));
         }
 
-        /// <summary>Steps on foot to the tile at about z, or -1. Slopes and stairs stand a little off the average.</summary>
+        /// <summary>Steps on foot to the tile at about z, or -1.</summary>
         public int WalkSteps(int x, int y, int z)
         {
             int best = -1;
@@ -682,7 +784,7 @@ namespace ClassicUO.Game.Managers
             {
                 foreach ((int sz, int steps) in stands)
                 {
-                    if (Math.Abs(sz - z) <= 5 && (best < 0 || steps < best))
+                    if (Math.Abs(sz - z) <= WALK_Z_TOLERANCE && (best < 0 || steps < best))
                         best = steps;
                 }
             }
@@ -728,7 +830,7 @@ namespace ClassicUO.Game.Managers
             if (obj == null)
                 return;
 
-            _cells.Clear();
+            ReleaseCells();
             Destined(obj, out int z, out _);
 
             PlayerMobile p = _world.Player;
