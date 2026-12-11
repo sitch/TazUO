@@ -311,12 +311,17 @@ namespace ClassicUO.Game.Managers
         private const int MAX_EMPTY_ATTEMPTS = 3;
         private const int CACHE_LIMIT = 4096;
 
+        /// <summary>
+        /// Forgets everything appraisal learnt about this world's serials: parses, locked-down
+        /// answers, first-sight announcements, rare marks and the label textures. For the
+        /// scene's unload; files the appraisal reads (palette, picked chests) are not session state.
+        /// </summary>
         public static void ClearCache()
         {
             _cache.Clear();
             LockedDownLabels.Clear();
-            SecretPassages.Clear();
-            DungeonTraps.Clear();
+            AppraisalHighlights.ResetSession();
+            HighlightLabels.Clear();
         }
 
         public static Result Appraise(World world, uint serial)

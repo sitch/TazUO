@@ -579,10 +579,20 @@ namespace ClassicUO.Game.Managers
             GameActions.Print(world, "◆ " + what + " · " + (look.Name ?? "item"), look.LabelHue != 0 ? look.LabelHue : (ushort)33);
         }
 
+        /// <summary>Forgets what this world's serials were announced, warned of or marked for.</summary>
         public static void ResetSession()
         {
             _announced.Clear();
             _warned.Clear();
+            _rareMarked.Clear();
+            _rareChecked.Clear();
+            _lastChime = 0;
+            _playerHouse = 0;
+            _playerHouseTick = 0;
+            _playerHouseAt = (-1, -1);
+            _houseRects.Clear();
+            _houseRectsTick = uint.MaxValue;
+            _houseRectsWorld = null;
         }
     }
 }
